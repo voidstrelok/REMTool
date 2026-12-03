@@ -236,7 +236,7 @@ public sealed class ConsultaREMController : ControllerBase
         });
     }
 
-    private static Dictionary<int, RegistroConsultaDto> ConsolidarRegistros(
+    internal static Dictionary<int, RegistroConsultaDto> ConsolidarRegistros(
         IEnumerable<RegistroConsultaDto> registros)
     {
         return registros
@@ -252,7 +252,7 @@ public sealed class ConsultaREMController : ControllerBase
                 });
     }
 
-    private static TablaConsultaDto ConstruirTabla(
+    internal static TablaConsultaDto ConstruirTabla(
         SeccionRem seccion,
         IReadOnlyDictionary<int, RegistroConsultaDto> registros,
         bool tieneReporte)
@@ -412,7 +412,7 @@ public sealed class ConsultaREMController : ControllerBase
         return html.Append("</table>").ToString();
     }
 
-    private sealed class RegistroConsultaDto
+    internal sealed class RegistroConsultaDto
     {
         public int IdPrestacion { get; init; }
         public List<int> Valores { get; init; } = [];

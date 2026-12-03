@@ -7,8 +7,10 @@ type Draft = { versionId: number; ruleTypeId: number; expresion: string; mensaje
 type Check = { state: "idle" | "checking" | "ok" | "error"; message: string };
 
 const emptyDraft: Draft = { versionId: 0, ruleTypeId: 0, expresion: "", mensaje: "" };
-const referencePattern = /(?<![A-Za-z0-9_])(?:[A-Za-z]+\d*)\[[A-Z]{1,3}\d+\]/gi;
-const extractReferences = (text: string) => [...new Set(text.match(referencePattern) ?? [])].sort();
+// Igual que el motor: Hoja[C1] o Hoja[C1+C2] → una referencia por celda.
+const referencePattern = /(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9]*)\[([^\]]*)\]/g;
+const extractReferences = (text: string) => [...new Set([...text.matchAll(referencePattern)].flatMap(m => (m[2].match(/(?<![A-Z])[A-Z]{1,3}\d+/g) ?? []).map(c => `${m[1]}[${c}]`)))].sort();
+type CheckRow = { id: number; tipo: string; mensaje: string; estado: "ok" | "dispara" | "error"; detalle?: string; cambios: string[] };
 const toDraft = (rule: Rule): Draft => ({ versionId: rule.id_version, ruleTypeId: rule.idTipoRegla, expresion: rule.expresion, mensaje: rule.mensaje });
 
 export default function RulesPanel({ items, catalog, busy, run }: { items: Rule[]; catalog: Catalog | null; busy: boolean; run: Run }) {
@@ -16,6 +18,8 @@ export default function RulesPanel({ items, catalog, busy, run }: { items: Rule[
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [serie, setSerie] = useState(""); const [version, setVersion] = useState(""); const [tipo, setTipo] = useState(""); const [search, setSearch] = useState("");
   const [check, setCheck] = useState<Check>({ state: "idle", message: "" });
+  const [cloneFrom, setCloneFrom] = useState(""); const [cloneTo, setCloneTo] = useState("");
+  const [checkVersion, setCheckVersion] = useState(""); const [checkRows, setCheckRows] = useState<CheckRow[] | null>(null);
 
   const baseline = selected ? toDraft(selected) : emptyDraft;
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
@@ -58,6 +62,20 @@ export default function RulesPanel({ items, catalog, busy, run }: { items: Rule[
     void run(async () => { await api(`/rules/${selected.id}`, { method: "DELETE" }); setSelected(null); setDraft(emptyDraft); }, "Regla eliminada.");
   };
 
+  const versionOptions = (catalog?.versions ?? []).map(v => <option key={v.id} value={v.id}>{v.serie} · {v.nombre}</option>);
+  const cloneRules = () => {
+    if (!confirm("Se copiarán todas las reglas de la versión de origen a la de destino. ¿Continuar?")) return;
+    void run(async () => {
+      const r = await api<{ copied: number }>("/rules/clone", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fromVersionId: Number(cloneFrom), toVersionId: Number(cloneTo) }) });
+      setVersion(cloneTo); setCheckVersion(cloneTo); alert(`${r.copied} reglas copiadas. Verifícalas contra la plantilla nueva.`);
+    }, "Reglas clonadas.");
+  };
+  const checkTemplate = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const body = new FormData(event.currentTarget);
+    void run(async () => setCheckRows(await api<CheckRow[]>("/rules/check", { method: "POST", body })), "Verificación terminada.");
+  };
+
   return <section className="rl">
     <header className="rlHead">
       <div><h2>Reglas de validación</h2><p>Expresiones que revisan la coherencia de los datos REM de cada versión.</p></div>
@@ -71,6 +89,28 @@ export default function RulesPanel({ items, catalog, busy, run }: { items: Rule[
       <label className="grow">Buscar<input value={search} placeholder="Texto de la expresión o del mensaje…" onChange={e => setSearch(e.target.value)} /></label>
       {filtersActive && <button type="button" className="ghost" onClick={() => { setSerie(""); setVersion(""); setTipo(""); setSearch(""); }}>Limpiar filtros</button>}
     </div>
+
+    <details className="rlFilters">
+      <summary><b>Nueva versión del REM</b>: clonar reglas y verificarlas contra la plantilla</summary>
+      <div className="rlFilters flat">
+        <label>Copiar reglas de<select value={cloneFrom} onChange={e => setCloneFrom(e.target.value)}><option value="">Selecciona…</option>{versionOptions}</select></label>
+        <label>a la versión<select value={cloneTo} onChange={e => setCloneTo(e.target.value)}><option value="">Selecciona…</option>{versionOptions}</select></label>
+        <button type="button" disabled={busy || !cloneFrom || !cloneTo || cloneFrom === cloneTo} onClick={cloneRules}>Clonar reglas</button>
+      </div>
+      <form className="rlFilters flat" onSubmit={checkTemplate}>
+        <label>Versión a verificar<select name="versionId" required value={checkVersion} onChange={e => setCheckVersion(e.target.value)}><option value="">Selecciona…</option>{versionOptions}</select></label>
+        <label>Plantilla en blanco (.xlsm)<input type="file" name="template" accept=".xlsm,.xlsx" required /></label>
+        <label>Plantilla anterior (opcional)<input type="file" name="previous" accept=".xlsm,.xlsx" /></label>
+        <button type="submit" disabled={busy}>Verificar</button>
+      </form>
+      {checkRows && <div className="rlRefs">
+        <span>{checkRows.filter(r => r.estado === "error" || r.cambios.length).length} reglas a revisar · {checkRows.filter(r => r.estado === "dispara").length} disparan con la planilla vacía (esperable en «sección obligatoria») · {checkRows.length} en total</span>
+        {checkRows.filter(r => r.estado !== "ok" || r.cambios.length).map(r => <div key={r.id} className={`rlCheck ${r.estado === "error" || r.cambios.length ? "error" : ""}`}>
+          <b>#{r.id}</b> [{r.estado}] {r.mensaje}{r.detalle && <> — {r.detalle}</>}
+          {r.cambios.map(c => <div key={c}><code>{c}</code></div>)}
+        </div>)}
+      </div>}
+    </details>
 
     <div className="rlBody">
       <aside className="rlList" aria-label="Listado de reglas">

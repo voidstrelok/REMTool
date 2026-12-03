@@ -15,15 +15,17 @@ public static class IngestTables
         "serie_rem", "version_rem", "hoja_rem", "version_hoja_rem",
         "seccion_rem", "fila_seccion_rem", "celda_seccion_rem",
         "prestacion", "coordenada_prestacion",
-        "comuna", "sector", "establecimiento"
+        "comuna",
+        "plantilla_rem" // .xlsm base de cada versión (bytea → hex en el JSON)
     ];
 
     /// <summary>Todo lo que se edita en el panel admin: liviano, va en cada publicación.</summary>
     public static readonly string[] Config =
     [
+        "sector", "establecimiento",
         "tipo_indicador", "tipo_regla", "regla", "parametros", "punto_resumen", "informe_rem",
         "indicador", "convenio", "indicador_convenio", "filtro_establecimiento",
-        "informativo", "usuario_interno", "resultado_indicador"
+        "informativo", "usuario_interno", "resultado_indicador", "establecimiento_serie"
     ];
 
     /// <summary>Tablas completas en orden padre → hijo (upsert en este orden, borrado en orden inverso).</summary>

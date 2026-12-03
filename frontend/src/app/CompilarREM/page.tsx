@@ -17,6 +17,7 @@ interface UploadedFile {
   customName: string;
   status: "pendiente" | "subiendo" | "subido" | "error";
   error?: string;
+  datos?: unknown; // respuesta de RecolectarREM
 }
 function nombreMes(numero: number): string {
   // El mes es de 0 (Enero) a 11 (Diciembre) en JS, así que restamos 1
@@ -39,7 +40,6 @@ export default function CompilarRemPage() {
 
 
   useEffect(() => {
-    localStorage.clear();
     fetch(API + "getEstablecimientos")
       .then((res) => res.json())
       .then((data) => {
@@ -58,19 +58,15 @@ export default function CompilarRemPage() {
   const updateFileStatus = (
     idx: number,
     status: UploadedFile["status"],
-    error?: string
+    error?: string,
+    datos?: unknown
   ) => {
     setUploadedFiles((prev) =>
-      prev.map((f, i) => (i === idx ? { ...f, status, error } : f))
+      prev.map((f, i) => (i === idx ? { ...f, status, error, datos } : f))
     );
   };
-// Borra el archivo de la lista y de localStorage
   const handleRemoveFile = (idx: number) => {
     setUploadedFiles((prev) => {
-      const fileToRemove = prev[idx];
-      // Borra de localStorage si existe
-      localStorage.removeItem(fileToRemove.customName);
-      // Borra del array
       if (files.length === 0) setSubido(false);
       return prev.filter((_, i) => i !== idx);
     });
@@ -120,8 +116,7 @@ export default function CompilarRemPage() {
       });
       if (!res.ok) throw new Error(await res.text());
       const json = await res.json();
-      localStorage.setItem(customName, JSON.stringify(json));
-      updateFileStatus(newFileIndex, "subido", json.errores || "");
+      updateFileStatus(newFileIndex, "subido", json.errores || "", json);
     } catch (e) {
       updateFileStatus(newFileIndex, "error", (e as Error).message);
     } finally {
@@ -131,9 +126,7 @@ export default function CompilarRemPage() {
     }
   };
 
-  // Reset page and local storage for uploaded files
   const handleReset = () => {
-    localStorage.clear();
     setUploadedFiles([]);
     setSubido(false);
     setSubiendo(false);
@@ -150,18 +143,7 @@ export default function CompilarRemPage() {
       return;
     }
 
-    // Recoge todos los items del localStorage (solo los archivos subidos)
-    const estrategias: any[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key) continue;
-      try {
-        const value = localStorage.getItem(key);
-        if (value) estrategias.push(JSON.parse(value));
-      } catch (e) {
-        continue;
-      }
-    }
+    const estrategias = uploadedFiles.map((f) => f.datos);
 
     const payload = {
       codDEIS: selectedEstablishment,
@@ -186,6 +168,7 @@ export default function CompilarRemPage() {
       setCompiling(false);
     } catch (err: any) {
       alert("Error al compilar: " + err.message);
+      setCompiling(false);
     }
   };
 

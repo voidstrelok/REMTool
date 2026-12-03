@@ -20,8 +20,9 @@ api/Properties/launchSettings.json
 
 shared/bin/*
 shared/obj/*
-tools/bin/*
-tools/obj/*
+checks/*/bin/
+checks/*/obj/
+*.tsbuildinfo
 
 # Local consolidated publications and test build output
 publicaciones/consolidados/*

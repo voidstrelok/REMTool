@@ -165,7 +165,7 @@ internal sealed class RemDiccionario : IDisposable
         return texto.StartsWith("SERIE ", StringComparison.Ordinal) ? texto[6..].Trim() : texto;
     }
 
-    private static string Normalizar(string texto)
+    internal static string Normalizar(string texto)
     {
         var builder = new StringBuilder();
         foreach (var caracter in texto.Normalize(NormalizationForm.FormD))
@@ -270,6 +270,110 @@ internal static class RemStructureImporter
     private static readonly Regex ReferenciaCeldaRegex = new(
         @"(?<![A-Z0-9_])\$?(?<col>[A-Z]{1,3})\$?(?<row>\d+)(?:\s*:\s*\$?(?<endCol>[A-Z]{1,3})\$?(?<endRow>\d+))?",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Propone el JSON de parámetros: una tabla por cada título "SECCIÓN ..." que tenga prestaciones.
+    /// La sección va del título a la última prestación más las filas de total contiguas (con datos
+    /// en sus columnas de captura); las notas y tablas auxiliares que siguen quedan fuera.
+    /// Matriz: se analiza el diccionario (código en A, COLnn en cada dato) y el rango queda en sus coordenadas.
+    /// Glosa: se analiza la base (título en A) con la ventana linea/inicio/fin de cada prestación.
+    /// </summary>
+    public static JsonObject DetectarParametros(ExcelPackage workbookBase, RemDiccionario diccionario, string version, List<string> advertencias)
+    {
+        var tablas = new JsonArray();
+        var hojas = diccionario.EsGlosa ? workbookBase.Workbook.Worksheets : diccionario.Matriz!.Workbook.Worksheets;
+        var columnaTitulo = diccionario.EsGlosa ? 1 : 2;
+        foreach (var hoja in hojas)
+        {
+            if (hoja.Dimension is null)
+                continue;
+            var ultimaFila = hoja.Dimension.End.Row;
+            var ultimaColumna = hoja.Dimension.End.Column;
+            var hojaBase = workbookBase.Workbook.Worksheets[hoja.Name];
+            var corrimiento = diccionario.EsGlosa ? 0 : 1; // columnas del diccionario matriz = base + 1
+
+            // Fila de cada prestación -> columnas de captura (1-based).
+            var prestaciones = new Dictionary<int, (int Desde, int Hasta)>();
+            if (diccionario.EsGlosa)
+            {
+                foreach (var g in diccionario.Glosa!.Values.Where(g => g.Hoja.Equals(hoja.Name, StringComparison.OrdinalIgnoreCase)))
+                    prestaciones[g.Linea] = (g.Inicio + 1, g.Fin + 1);
+            }
+            else
+            {
+                for (var fila = 1; fila <= ultimaFila; fila++)
+                {
+                    if (!EsCodigoPrestacion(TextoCelda(hoja.Cells[fila, 1])))
+                        continue;
+                    var columnas = Enumerable.Range(2, Math.Max(ultimaColumna - 1, 0))
+                        .Where(c => CodigoColumnaRegex.IsMatch(TextoCelda(hoja.Cells[fila, c]))).ToList();
+                    if (columnas.Count > 0) // "CODIGOS NUEVOS" y similares traen el código sin COLnn
+                        prestaciones[fila] = (columnas.Min(), columnas.Max());
+                }
+            }
+            if (prestaciones.Count == 0)
+                continue;
+
+            var titulos = Enumerable.Range(1, ultimaFila)
+                .Where(f => RemDiccionario.Normalizar(TextoCelda(hoja.Cells[f, columnaTitulo])).StartsWith("seccion", StringComparison.Ordinal))
+                .ToList();
+            // Sub-tablas: tras una fila en blanco empieza otra sección si ya hubo prestaciones y vienen más
+            // antes del siguiente título (BM18A 2027: exámenes de sangre, hormonales... cada uno con su TOTAL).
+            var vacia = new bool[ultimaFila + 2];
+            for (var f = 1; f <= ultimaFila; f++)
+                vacia[f] = !Enumerable.Range(1, ultimaColumna).Any(c => TieneContenido(hoja.Cells[f, c]));
+            var inicios = new List<int>();
+            for (var i = 0; i < titulos.Count; i++)
+            {
+                inicios.Add(titulos[i]);
+                var limite = i + 1 < titulos.Count ? titulos[i + 1] - 1 : ultimaFila;
+                for (var f = titulos[i] + 2; f <= limite; f++)
+                    if (vacia[f - 1] && !vacia[f]
+                        && prestaciones.Keys.Any(p => p > inicios[^1] && p < f)
+                        && prestaciones.Keys.Any(p => p > f && p <= limite))
+                        inicios.Add(f);
+            }
+            var cubiertas = 0;
+            for (var i = 0; i < inicios.Count; i++)
+            {
+                var inicio = inicios[i];
+                var limite = i + 1 < inicios.Count ? inicios[i + 1] - 1 : ultimaFila;
+                var filas = prestaciones.Keys.Where(f => f > inicio && f <= limite).Order().ToList();
+                if (filas.Count == 0)
+                    continue;
+                cubiertas += filas.Count;
+                var desde = filas.Min(f => prestaciones[f].Desde);
+                var hasta = filas.Max(f => prestaciones[f].Hasta);
+                // El diccionario a veces omite el COLnn de la última columna (A07 2025, "No Binarie"):
+                // si la base tiene a la derecha una columna con encabezado y celdas de captura vacías, también entra.
+                // En glosa no aplica: su ventana inicio/fin es exacta.
+                bool Omitida(int columnaBase) =>
+                    Enumerable.Range(inicio + 1, filas[0] - inicio - 1).Any(f => TextoCelda(hojaBase!.Cells[f, columnaBase]).Length > 0)
+                    && filas.Any(f => EsCapturaVacia(hojaBase!.Cells[f, columnaBase]));
+                while (!diccionario.EsGlosa && hojaBase is not null && Omitida(hasta + 1 - corrimiento))
+                    hasta++;
+                var fin = filas[^1];
+                while (fin < limite && Enumerable.Range(desde, hasta - desde + 1).Any(c => TieneContenido(hoja.Cells[fin + 1, c])))
+                    fin++;
+                tablas.Add(new JsonObject
+                {
+                    ["hoja"] = hoja.Name,
+                    ["rango"] = new ExcelAddress(inicio, 1, fin, hasta).Address,
+                    ["offsetCol"] = desde - 1,
+                    ["offsetPrest"] = filas[0] - inicio
+                });
+            }
+            if (cubiertas < prestaciones.Count)
+                advertencias.Add($"{hoja.Name}: {prestaciones.Count - cubiertas} prestación(es) sin título «SECCIÓN» que las contenga; revisa los parámetros detectados.");
+        }
+        return new JsonObject { [version] = new JsonObject { ["Tablas"] = tablas } };
+    }
+
+    private static bool EsCapturaVacia(ExcelRangeBase celda) =>
+        !celda.Style.Locked && string.IsNullOrWhiteSpace(celda.Formula) && TextoCelda(celda).Length == 0;
+
+    private static bool TieneContenido(ExcelRangeBase celda) =>
+        !string.IsNullOrWhiteSpace(celda.Formula) || TextoCelda(celda).Length > 0;
 
     public static RemStructureDefinition Build(
         ExcelPackage workbookBase,

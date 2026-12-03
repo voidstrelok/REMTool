@@ -245,10 +245,11 @@ namespace RemTool.Controllers
                 || !request.CodDEIS.All(char.IsDigit))
                 return BadRequest("El CodDEIS debe contener exactamente 6 dígitos.");
 
-            if (string.IsNullOrWhiteSpace(Datos.versionBase) || !System.IO.File.Exists(Datos.versionBase))
-                return BadRequest("La plantilla base para Serie A no está configurada o no existe.");
+            var plantilla = await PlantillaRem.ObtenerAsync(db, "A", null, HttpContext.RequestAborted);
+            if (plantilla is null)
+                return BadRequest("No hay plantilla base para Serie A. Súbala en el panel admin (Estructura).");
 
-            using (var package = new ExcelPackage(new FileInfo(Datos.versionBase)))
+            using (var package = new ExcelPackage(new MemoryStream(plantilla)))
             {
                 var Establecimiento = db.Establecimiento.FirstOrDefault(e => e.CodDeis.Equals(request.CodDEIS));
                 if(Establecimiento == null)
@@ -358,10 +359,11 @@ namespace RemTool.Controllers
         [HttpPost("CompilarREMP/")]
         public async Task<IActionResult> CompilarREMP([FromBody] CompilarRemRequest request)
         {
-            if (string.IsNullOrEmpty(Datos.versionBaseP))
-                return BadRequest("La plantilla para Serie P no está configurada (Paths__BaseSP).");
+            var plantilla = await PlantillaRem.ObtenerAsync(db, "P", null, HttpContext.RequestAborted);
+            if (plantilla is null)
+                return BadRequest("No hay plantilla base para Serie P. Súbala en el panel admin (Estructura).");
 
-            using (var package = new ExcelPackage(new FileInfo(Datos.versionBaseP)))
+            using (var package = new ExcelPackage(new MemoryStream(plantilla)))
             {
                 var Establecimiento = db.Establecimiento.FirstOrDefault(e => e.CodDeis.Equals(request.CodDEIS));
                 if (Establecimiento == null)

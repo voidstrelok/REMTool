@@ -3,11 +3,14 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { api, Catalog, Rule } from "./lib/api";
 import RulesPanel from "./components/RulesPanel";
+import StructurePanel from "./components/StructurePanel";
 import IndicatorsPanel, { Indicator, Convenio } from "./components/IndicatorsPanel";
 import ConveniosPanel from "./components/ConveniosPanel";
 import ManualResultsPanel from "./components/ManualResultsPanel";
 import PercapitaPanel from "./components/PercapitaPanel";
 import FonasaPanel from "./components/FonasaPanel";
+import EstablecimientosPanel from "./components/EstablecimientosPanel";
+import EstablecimientoSeriesPanel from "./components/EstablecimientoSeriesPanel";
 import UsuariosInternosPanel from "./components/UsuariosInternosPanel";
 
 type SummaryPoint = { id: number; nombre: string; categoria: string; expresion: string; idSerieRem: number; serie: string };
@@ -53,7 +56,7 @@ export default function Home() {
     catch (error) { setMessage(error instanceof Error ? error.message : "No se pudo completar la operación."); }
     finally { setBusy(false); }
   };
-  const nav = [["operations", "Operaciones"], ["indicators", "Indicadores"], ["manualResults", "Carga manual"], ["percapita", "Per cápita SSC"], ["fonasa", "Inscritos Fonasa"], ["rules", "Reglas"], ["points", "Puntos de resumen"], ["convenios", "Convenios"], ["remReports", "Informes REM"], ["filters", "Filtros por establecimiento"], ["information", "Informativos"], ["reports", "Registros"], ["consolidations", "Consolidados"], ["usuariosInternos", "Usuarios internos"]];
+  const nav = [["operations", "Operaciones"], ["indicators", "Indicadores"], ["manualResults", "Carga manual"], ["percapita", "Per cápita SSC"], ["fonasa", "Inscritos Fonasa"], ["structure", "Estructura de versiones"], ["rules", "Reglas"], ["points", "Puntos de resumen"], ["convenios", "Convenios"], ["remReports", "Informes REM"], ["filters", "Filtros por establecimiento"], ["information", "Informativos"], ["reports", "Registros"], ["consolidations", "Consolidados"], ["usuariosInternos", "Usuarios internos"], ["establecimientos", "Establecimientos"], ["establecimientoSeries", "Series por establecimiento"]];
   return <main>
     <header className="appHeader"><div className="brand"><span className="brandMark">R</span><div><p className="eyebrow">ADMINISTRACIÓN LOCAL · 127.0.0.1</p><h1>REM Tool</h1><p>Configuración y operaciones resguardadas en este equipo.</p></div></div><p className="status" aria-live="polite"><span />{message}</p></header>
     <nav aria-label="Áreas de administración">{nav.map(([key, label]) => <Button key={key} className={area === key ? "active" : ""} onClick={() => setArea(key)}>{label}</Button>)}</nav>
@@ -61,7 +64,10 @@ export default function Home() {
     {area === "manualResults" && <ManualResultsPanel catalog={catalog} busy={busy} run={run} />}
     {area === "fonasa" && <FonasaPanel busy={busy} run={run} />}
     {area === "usuariosInternos" && <UsuariosInternosPanel busy={busy} run={run} />}
+    {area === "establecimientos" && <EstablecimientosPanel busy={busy} run={run} />}
+    {area === "establecimientoSeries" && <EstablecimientoSeriesPanel busy={busy} run={run} />}
     {area === "percapita" && <PercapitaPanel busy={busy} run={run} />}
+    {area === "structure" && <StructurePanel busy={busy} run={run} />}
     {area === "rules" && <RulesPanel items={rules} catalog={catalog} busy={busy} run={run} />}
     {area === "points" && <PointsPanel items={points} catalog={catalog} busy={busy} run={run} />}
     {area === "convenios" && <ConveniosPanel items={convenios} indicators={indicators} catalog={catalog} busy={busy} run={run} />}
@@ -133,7 +139,7 @@ function OperationsPanel({ busy, run }: { busy: boolean; run: (a: () => Promise<
   const checkIntegrity = () => void run(async () => { const files = integrityFiles.current?.files; if (!files?.length) throw new Error("Selecciona uno o más archivos REM."); const form = new FormData(); Array.from(files).forEach(file => form.append("files", file)); setResult(JSON.stringify(await api("/rem/integrity", { method: "POST", body: form }), null, 2)); }, "Revisión de integridad finalizada.");
   const calculate = () => void run(async () => { setResult(JSON.stringify(await api(`/indicators/calculate/${year}`, { method: "POST" }), null, 2)); }, "Indicadores calculados.");
   const [pub, setPub] = useState({ structure: false, registros: false, percapita: false, fonasa: false });
-  const pubLabels: [keyof typeof pub, string][] = [["structure", "Estructura REM (versiones, hojas, secciones, prestaciones, establecimientos)"], ["registros", `Registros REM ${year} (todos los meses cargados)`], ["percapita", `Per cápita SSC ${year}`], ["fonasa", `Inscritos Fonasa ${year}`]];
+  const pubLabels: [keyof typeof pub, string][] = [["structure", "Estructura REM (versiones, hojas, secciones, prestaciones)"], ["registros", `Registros REM ${year} (todos los meses cargados)`], ["percapita", `Per cápita SSC ${year}`], ["fonasa", `Inscritos Fonasa ${year}`]];
   const publish = (heavy: boolean) => {
     const chosen = heavy ? pubLabels.filter(([k]) => pub[k]).map(([, l]) => l) : [];
     if (heavy && chosen.length === 0) { setResult("Marca al menos un elemento para publicar."); return; }
@@ -141,7 +147,7 @@ function OperationsPanel({ busy, run }: { busy: boolean; run: (a: () => Promise<
     const q = heavy ? `?year=${year}&structure=${pub.structure}&registros=${pub.registros}&percapita=${pub.percapita}&fonasa=${pub.fonasa}` : "";
     void run(async () => { setResult(JSON.stringify(await api(`/publish${q}`, { method: "POST" }), null, 2)); }, "Publicación finalizada.");
   };
-  return <section className="operations"><div><h2>Operaciones</h2><p>La revisión REM no se incluye aquí porque ya está cubierta por el flujo existente.</p></div><article><h3>Importar archivos REM</h3><label>Año<input type="number" value={year} onChange={e => setYear(e.target.value)} /></label><label>Serie<select value={series} onChange={e => setSeries(e.target.value)}><option>A</option><option>BM</option><option>D</option><option>P</option></select></label><input ref={importFiles} type="file" accept=".xlsm" multiple /><Button type="button" disabled={busy} onClick={importRem}>Validar e importar</Button></article><article><h3>Integridad</h3><p>Revisa los archivos seleccionados sin reemplazar datos.</p><input ref={integrityFiles} type="file" accept=".xlsm" multiple /><Button type="button" disabled={busy} onClick={checkIntegrity}>Revisar archivos</Button></article><article><h3>Indicadores</h3><p>Ejecuta las reglas de cálculo conservadas para el año seleccionado.</p><Button type="button" disabled={busy} onClick={calculate}>Calcular {year}</Button></article><article><h3>Publicar configuración</h3><p>Sube a producción todo lo editado en este panel: reglas, indicadores y sus resultados (calculados y manuales), convenios, filtros, puntos de resumen, informes REM, informativos y usuarios internos. Liviano; úsalo tras cada cambio.</p><Button type="button" disabled={busy} onClick={() => publish(false)}>Publicar configuración</Button></article><article><h3>Publicar estructura y datos</h3><p>Carga pesada, sólo cuando cambió. Incluye también la configuración. Prod reemplaza lo marcado.</p>{pubLabels.map(([k, l]) => <label className="check" key={k}><input type="checkbox" checked={pub[k]} onChange={e => setPub({ ...pub, [k]: e.target.checked })} />{l}</label>)}<Button type="button" disabled={busy} onClick={() => publish(true)}>Publicar seleccionados</Button></article>{result && <pre className="result">{result}</pre>}</section>;
+  return <section className="operations"><div><h2>Operaciones</h2><p>La revisión REM no se incluye aquí porque ya está cubierta por el flujo existente.</p></div><article><h3>Importar archivos REM</h3><label>Año<input type="number" value={year} onChange={e => setYear(e.target.value)} /></label><label>Serie<select value={series} onChange={e => setSeries(e.target.value)}><option>A</option><option>BM</option><option>D</option><option>P</option></select></label><input ref={importFiles} type="file" accept=".xlsm" multiple /><Button type="button" disabled={busy} onClick={importRem}>Validar e importar</Button></article><article><h3>Integridad</h3><p>Revisa los archivos seleccionados sin reemplazar datos.</p><input ref={integrityFiles} type="file" accept=".xlsm" multiple /><Button type="button" disabled={busy} onClick={checkIntegrity}>Revisar archivos</Button></article><article><h3>Indicadores</h3><p>Ejecuta las reglas de cálculo conservadas para el año seleccionado.</p><Button type="button" disabled={busy} onClick={calculate}>Calcular {year}</Button></article><article><h3>Publicar configuración</h3><p>Sube a producción todo lo editado en este panel: reglas, indicadores y sus resultados (calculados y manuales), convenios, filtros, puntos de resumen, informes REM, informativos, usuarios internos y series por establecimiento. Liviano; úsalo tras cada cambio.</p><Button type="button" disabled={busy} onClick={() => publish(false)}>Publicar configuración</Button></article><article><h3>Publicar estructura y datos</h3><p>Carga pesada, sólo cuando cambió. Incluye también la configuración. Prod reemplaza lo marcado.</p>{pubLabels.map(([k, l]) => <label className="check" key={k}><input type="checkbox" checked={pub[k]} onChange={e => setPub({ ...pub, [k]: e.target.checked })} />{l}</label>)}<Button type="button" disabled={busy} onClick={() => publish(true)}>Publicar seleccionados</Button></article>{result && <pre className="result">{result}</pre>}</section>;
 }
 
 type ConsolidadoVersion = { id: number; nombre: string; fecha: string };

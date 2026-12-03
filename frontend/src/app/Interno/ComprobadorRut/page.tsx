@@ -9,10 +9,9 @@ import "./ComprobadorRut.css";
 import Breadcrumbs from "../../components/Breadcrumbs";
 import { Button } from "@/components/ui/button";
 import InternoGate, { internoFetch } from "../InternoGate";
+import { descargar } from "../Evaluadores/exportar";
+import { excelRut, type Result } from "./exportar";
 
-type Fonasa = { run: string; dv: string | null; corte: number; establecimiento: string; tramo: string | null };
-type Item = { entrada: string; rut: string; valido: boolean; dvEsperado: string; fonasa: Fonasa | null; enCruce: boolean | null };
-type Result = { conCruce: boolean; totalCruce: number; items: Item[] };
 type Filtro = "todos" | "invalidos" | "sinFonasa" | "fueraCruce";
 type Lista = { texto: string; archivo: File | null };
 
@@ -126,14 +125,9 @@ function Comprobador() {
         || i.fonasa?.establecimiento.toLowerCase().includes(q)));
   }, [result, filtro, busqueda]);
 
-  const descargar = () => {
+  const descargarExcel = () => {
     if (!result) return;
-    const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const header = ["Entrada", "RUT", "DV válido", "DV esperado", "Fonasa", "Corte Fonasa", "Establecimiento", "Tramo", ...(result.conCruce ? ["En lista cruce"] : [])];
-    const rows = result.items.map(i => [i.entrada, i.rut, i.valido ? "SI" : "NO", i.dvEsperado.trim(), i.fonasa ? "SI" : "NO", i.fonasa?.corte, i.fonasa?.establecimiento, i.fonasa?.tramo, ...(result.conCruce ? [i.enCruce ? "SI" : "NO"] : [])]);
-    const csv = "﻿" + [header, ...rows].map(r => r.map(cell).join(";")).join("\r\n");
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: "comprobacion_rut.csv" });
-    a.click(); URL.revokeObjectURL(a.href);
+    descargar(excelRut(result), `comprobacion_rut_${new Date().toLocaleDateString("sv")}.xlsx`, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   };
 
   return (
@@ -195,14 +189,14 @@ function Comprobador() {
               <input type="search" placeholder="Buscar RUT o establecimiento…" aria-label="Buscar en resultados" value={busqueda} onChange={e => setBusqueda(e.target.value)} />
             </div>
             <span className="text-sm" style={{ color: "var(--text-light)" }}>{fmt(visibles.length)} de {fmt(resumen.total)}</span>
-            <Button type="button" variant="outline" className="ml-auto" onClick={descargar}><Download aria-hidden="true" />Descargar CSV</Button>
+            <Button type="button" variant="outline" className="ml-auto" onClick={descargarExcel}><Download aria-hidden="true" />Descargar Excel</Button>
           </div>
 
           <div className="rut-table-wrap">
             <table className="rut-table">
               <thead><tr><th>#</th><th>RUT</th><th>Dígito verificador</th><th>Fonasa</th>{result.conCruce && <th>Cruce</th>}</tr></thead>
               <tbody>
-                {/* ponytail: sin virtualizar; se muestran 2.000 filas y el CSV trae todo. */}
+                {/* ponytail: sin virtualizar; se muestran 2.000 filas y el Excel trae todo. */}
                 {visibles.slice(0, MAX_FILAS).map((i, n) => (
                   <tr key={n} className={i.valido ? "" : "bad"}>
                     <td className="rut-num">{n + 1}</td>
@@ -226,7 +220,7 @@ function Comprobador() {
                 {visibles.length === 0 && <tr><td colSpan={5} className="py-8 text-center" style={{ color: "var(--text-light)" }}>Sin resultados para este filtro.</td></tr>}
               </tbody>
             </table>
-            {visibles.length > MAX_FILAS && <p className="p-3 text-sm" style={{ color: "var(--text-light)" }}>Mostrando {fmt(MAX_FILAS)} de {fmt(visibles.length)}. Descargue el CSV para ver todo.</p>}
+            {visibles.length > MAX_FILAS && <p className="p-3 text-sm" style={{ color: "var(--text-light)" }}>Mostrando {fmt(MAX_FILAS)} de {fmt(visibles.length)}. Descargue el Excel para ver todo.</p>}
           </div>
         </section>
       )}

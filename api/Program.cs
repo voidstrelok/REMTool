@@ -56,11 +56,20 @@ builder.Services.AddScoped<ConvenioFinancieroService>();
 // ponytail: claves de Data Protection en el contenedor; un redeploy invalida los tokens (re-login). Persistir claves si molesta.
 builder.Services.AddAuthentication(BearerTokenDefaults.AuthenticationScheme)
     .AddBearerToken(o => o.BearerTokenExpiration = TimeSpan.FromHours(8));
-builder.Services.AddAuthorization(o => o.DefaultPolicy = new AuthorizationPolicyBuilder(BearerTokenDefaults.AuthenticationScheme)
+// Se consulta la BD en cada request: desactivar un usuario o cambiarle el sector corta su acceso al instante.
+// Default = departamento (id_sector NULL). "Sector" = cuenta de un sector (/EnviarREM). "Activo" = cualquiera de los dos.
+static AuthorizationPolicy UsuarioInterno(string condicion) => new AuthorizationPolicyBuilder(BearerTokenDefaults.AuthenticationScheme)
     .RequireAuthenticatedUser()
     .RequireAssertion(async ctx => ctx.Resource is HttpContext http && await http.RequestServices.GetRequiredService<RemToolDataContext>().Database
-        .SqlQuery<int>($"""SELECT 1 AS "Value" FROM "REMTool".usuario_interno WHERE usuario = {ctx.User.Identity!.Name} AND activo""").AnyAsync())
-    .Build());
+        .SqlQueryRaw<int>("""SELECT 1 AS "Value" FROM "REMTool".usuario_interno WHERE usuario = {0} AND activo AND """ + condicion, ctx.User.Identity!.Name!).AnyAsync())
+    .Build();
+builder.Services.AddAuthorization(o =>
+{
+    o.DefaultPolicy = UsuarioInterno("id_sector IS NULL");
+    o.AddPolicy("Sector", UsuarioInterno("id_sector IS NOT NULL"));
+    o.AddPolicy("Activo", UsuarioInterno("TRUE"));
+});
+builder.Services.AddHostedService<PurgaArchivosEntrega>();
 // ponytail: partición por IP; detrás de un proxy no confiable puede colapsar a una sola IP (10 intentos/min globales).
 builder.Services.AddRateLimiter(o =>
 {

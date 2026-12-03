@@ -5,6 +5,7 @@ using NCalc;
 using OfficeOpenXml;
 using RemTool.Shared;
 using RemTool.Util;
+using RemTools;
 
 namespace RemTool.Services;
 
@@ -88,9 +89,12 @@ public sealed class RemAnalyzerService : IRemAnalyzer
             if (establecimiento is null && !soloValidarSerieYVersion)
                 throw new RemAnalysisException($"No se encontró el establecimiento con CodDEIS '{codDeis}'.");
 
+            // Mismo nombre puede existir en varias series: preferir la del encabezado (B17).
             var versionRem = await _db.VersionRem
                 .Include(v => v.SerieRem)
-                .FirstOrDefaultAsync(v => v.Nombre == versionArchivo, cancellationToken);
+                .Where(v => v.Nombre == versionArchivo)
+                .OrderByDescending(v => serieEncabezado != null && v.SerieRem.Nombre == serieEncabezado)
+                .FirstOrDefaultAsync(cancellationToken);
 
             if (versionRem is null)
                 throw new RemAnalysisException($"No se encontró la versión '{versionArchivo}' en la base de datos.");
@@ -138,28 +142,18 @@ public sealed class RemAnalyzerService : IRemAnalyzer
             }
 
             var reglas = await _db.Regla
-                .Include(r => r.VersionREM)
                 .Include(r => r.TipoRegla)
-                .Where(r => r.VersionREM.Nombre == versionArchivo)
+                .Where(r => r.id_version == versionRem.Id)
+                .OrderBy(r => r.Id)
                 .ToListAsync(cancellationToken);
 
+            var leer = ReglaExpressionService.Lector(h => workbook.Workbook.Worksheets[h] is { } ws ? c => ws.Cells[c].Value : null);
             foreach (var regla in reglas)
             {
                 try
                 {
-                    var expr = Regex.Replace(regla.Expresion, Utils.RegexHoja,
-                        match => Utils.ParseaHojas(match.Value, workbook));
-                    expr = expr.Replace("[", string.Empty).Replace("]", string.Empty);
-
-                    var evaluado = new Expression(expr).Evaluate();
-                    if (evaluado is bool resultado && !resultado)
-                    {
+                    if (!ReglaExpressionService.Cumple(regla.Expresion, leer))
                         AgregarResultadoRegla(result, regla);
-                    }
-                    else if (evaluado is not bool && !Convert.ToBoolean(evaluado, CultureInfo.InvariantCulture))
-                    {
-                        AgregarResultadoRegla(result, regla);
-                    }
                 }
                 catch (Exception ex)
                 {

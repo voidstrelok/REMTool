@@ -35,10 +35,11 @@ function entrySection(entry: PanelEntry, index: number): string {
   const validaciones = entry.validaciones.map((validation) =>
     `${validation.campo}: ${validation.mensaje} (Esperado: ${validation.esperado} - Encontrado: ${validation.encontrado})`
   );
+  const conJustificacion = (items: string[]) => items.map((item) => entry.justificaciones?.[item] ? `${item} — Justificación del sector: ${entry.justificaciones[item]}` : item);
   const hallazgos = [
     issueBlock("Inconsistencias con los filtros", validaciones, "issue-validation"),
-    issueBlock("Errores de revisión", entry.errores, "issue-error"),
-    issueBlock("Advertencias", entry.advertencias, "issue-warning"),
+    issueBlock("Errores de revisión", conJustificacion(entry.errores), "issue-error"),
+    issueBlock("Advertencias", conJustificacion(entry.advertencias), "issue-warning"),
   ].join("");
 
   return `

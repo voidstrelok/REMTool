@@ -11,6 +11,10 @@ var localConfig = Path.Combine(Environment.GetFolderPath(Environment.SpecialFold
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddJsonFile(localConfig, optional: true, reloadOnChange: false);
 builder.WebHost.UseUrls("http://127.0.0.1:0");
+// Sólo escucha en este equipo: un año de serie A supera los 30 MB que Kestrel admite por defecto.
+const long maxUpload = 1_000_000_000;
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = maxUpload);
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options => options.MultipartBodyLengthLimit = maxUpload);
 builder.Logging.ClearProviders();
 builder.Logging.AddSimpleConsole(options => options.SingleLine = true);
 builder.Logging.SetMinimumLevel(LogLevel.Information);
@@ -30,6 +34,7 @@ builder.Services.AddSingleton<RemImportService>();
 builder.Services.AddSingleton<ProductionPublisher>();
 builder.Services.AddSingleton<IndicatorCalculationService>();
 builder.Services.AddSingleton<RemIntegrityService>();
+builder.Services.AddSingleton<RemStructureService>();
 ExcelPackage.License.SetNonCommercialOrganization("DESAM Monte Patria");
 
 var app = builder.Build();
@@ -46,6 +51,10 @@ var api = app.MapGroup("/admin-api");
 api.MapCrud();
 api.MapFonasa();
 api.MapUsuariosInternos();
+api.MapEstablecimientos();
+api.MapEstablecimientoSeries();
+api.MapRuleVersionTools();
+api.MapRemStructure();
 api.MapGet("/status", (LocalPathPolicy paths) => Results.Ok(new { localOnly = true, publicationsDirectory = paths.PublicationsDirectory }));
 
 api.MapPost("/rules/validate", (ExpressionRequest request) => Results.Ok(ReglaExpressionService.Validate(request.Expression ?? string.Empty)));
@@ -54,10 +63,7 @@ api.MapPost("/rem/import", async (HttpRequest request, RemImportService service,
     var form = await request.ReadFormAsync(ct);
     if (!int.TryParse(form["year"], out var year)) throw new ArgumentException("El año es obligatorio.");
     var series = form["series"].ToString();
-    var files = form.Files.GetFiles("files"); if (files.Count == 0) throw new ArgumentException("Debe adjuntar uno o más archivos REM.");
-    var saved = new List<string>();
-    try { foreach (var file in files) { if (!Path.GetExtension(file.FileName).Equals(".xlsm", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Sólo se admiten archivos .xlsm."); var path = paths.CreateWorkingFile(".xlsm"); await using var stream = File.Create(path); await file.CopyToAsync(stream, ct); saved.Add(path); } return Results.Ok(await service.ImportAsync(saved, series, year, ct)); }
-    finally { foreach (var path in saved) if (File.Exists(path)) File.Delete(path); }
+    return await ConArchivosRem(form, paths, async saved => Results.Ok(await service.ImportAsync(saved, series, year, ct)), ct);
 });
 api.MapPost("/indicators/calculate/{year:int}", async (int year, IndicatorCalculationService service, CancellationToken ct) => Results.Ok(await service.CalculateAsync(year, ct)));
 // Configuración siempre; ?structure=true&year=2026&registros=true&percapita=true&fonasa=true agrega lo pesado.
@@ -65,11 +71,7 @@ api.MapPost("/publish", async (bool? structure, int? year, bool? registros, bool
     Results.Ok(await publisher.PublishAsync(new PublishOptions(structure == true, year, registros == true, percapita == true, fonasa == true),
         config["Production:BaseUrl"] ?? string.Empty, config["Production:IngestApiKey"] ?? string.Empty, ct)));
 api.MapPost("/rem/integrity", async (HttpRequest request, RemIntegrityService service, LocalPathPolicy paths, CancellationToken ct) =>
-{
-    var files = (await request.ReadFormAsync(ct)).Files.GetFiles("files"); if (files.Count == 0) throw new ArgumentException("Debe adjuntar archivos REM."); var saved = new List<string>();
-    try { foreach (var file in files) { var path = paths.CreateWorkingFile(Path.GetExtension(file.FileName)); await using var stream = File.Create(path); await file.CopyToAsync(stream, ct); saved.Add(path); } return Results.Ok(await service.CheckAsync(saved, ct)); }
-    finally { foreach (var path in saved) if (File.Exists(path)) File.Delete(path); }
-});
+    await ConArchivosRem(await request.ReadFormAsync(ct), paths, async saved => Results.Ok(await service.CheckAsync(saved, ct)), ct));
 
 api.MapGet("/informativos", async (InformativoService service, CancellationToken ct) => Results.Ok(await service.ListAsync(ct)));
 api.MapPost("/informativos", async (InformativoCommand request, InformativoService service, CancellationToken ct) =>
@@ -112,5 +114,25 @@ app.Lifetime.ApplicationStarted.Register(() =>
     Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
 });
 app.Run();
+
+static async Task<IResult> ConArchivosRem(IFormCollection form, LocalPathPolicy paths, Func<List<string>, Task<IResult>> accion, CancellationToken ct)
+{
+    var files = form.Files.GetFiles("files");
+    if (files.Count == 0) throw new ArgumentException("Debe adjuntar uno o más archivos REM.");
+    var saved = new List<string>();
+    try
+    {
+        foreach (var file in files)
+        {
+            if (!Path.GetExtension(file.FileName).Equals(".xlsm", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("Sólo se admiten archivos .xlsm.");
+            var path = paths.CreateUploadFile(file.FileName);
+            saved.Add(path);
+            await using var stream = File.Create(path);
+            await file.CopyToAsync(stream, ct);
+        }
+        return await accion(saved);
+    }
+    finally { foreach (var path in saved) Directory.Delete(Path.GetDirectoryName(path)!, true); }
+}
 
 public sealed record ExpressionRequest(string? Expression);

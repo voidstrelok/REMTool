@@ -12,11 +12,11 @@ namespace RemTool.Controllers;
 
 /// <summary>
 /// Panel interno del departamento. Usuarios en "REMTool".usuario_interno (gestionados desde el admin).
-/// [Authorize] usa la política por defecto de Program.cs: token válido + usuario activo.
+/// [Authorize] usa la política por defecto de Program.cs: token válido + usuario activo del departamento (sin sector).
+/// Va por método: a nivel de clase se sumaría a la política "Activo" de /me.
 /// </summary>
 [ApiController]
 [Route("api/interno")]
-[Authorize]
 public class InternoController(RemToolDataContext db) : ControllerBase
 {
     const int MaxRuts = 50_000;
@@ -38,14 +38,24 @@ public class InternoController(RemToolDataContext db) : ControllerBase
         return SignIn(new ClaimsPrincipal(identity), BearerTokenDefaults.AuthenticationScheme);
     }
 
-    [HttpGet("me")]
-    public IActionResult Me() => Ok(new { usuario = User.Identity!.Name, nombre = User.FindFirstValue(ClaimTypes.GivenName) });
+    public sealed record MeRow(string Nombre, long? IdSector, string? NombreSector);
+
+    // Sirve a ambos tipos de cuenta: el frontend usa idSector para mandar cada uno a su pantalla.
+    [HttpGet("me"), Authorize(Policy = "Activo")]
+    public async Task<IActionResult> Me(CancellationToken ct)
+    {
+        var u = await db.Database.SqlQuery<MeRow>($"""
+            SELECT u.nombre AS "Nombre", u.id_sector AS "IdSector", s.nombre AS "NombreSector"
+            FROM "REMTool".usuario_interno u LEFT JOIN "REMTool".sector s ON s.id = u.id_sector WHERE u.usuario = {User.Identity!.Name}
+            """).FirstAsync(ct);
+        return Ok(new { usuario = User.Identity!.Name, nombre = u.Nombre, idSector = u.IdSector, nombreSector = u.NombreSector });
+    }
 
     /// <summary>
     /// Comprueba una lista de RUT (texto pegado y/o Excel): DV, presencia en Fonasa (último corte) y,
     /// opcionalmente, si está en una segunda lista de cruce.
     /// </summary>
-    [HttpPost("rut")]
+    [HttpPost("rut"), Authorize]
     [RequestSizeLimit(30_000_000)]
     public async Task<IActionResult> ComprobarRut([FromForm] string? lista, IFormFile? archivo, [FromForm] string? cruce, IFormFile? archivoCruce, CancellationToken ct)
     {

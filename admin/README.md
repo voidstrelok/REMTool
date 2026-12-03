@@ -6,11 +6,17 @@
 
 Copie `appsettings.example.json` a `%LOCALAPPDATA%\REMTool\adminsettings.json` y complete la conexion PostgreSQL y las carpetas locales. `PublicationsDirectory` contiene los consolidados y `WorkingDirectory` recibe archivos temporales.
 
+## Extraer la estructura de una versión
+
+En «Estructura de versiones» adjunte la plantilla base (.xlsm), el diccionario (códigos ≤2026 o glosa 2027; si viene en .xls, guárdelo como .xlsx) y el JSON de parámetros. **Extraer** sólo muestra el resultado y sus advertencias; **Cargar** lo guarda en la base local.
+
+Si la versión ya existe se reemplaza completa y se eliminan sus registros (hay que reimportar los REM). Las reglas se conservan y los informes REM se reapuntan a las secciones nuevas. Después publique con «Estructura REM» marcada.
+
 ## Publicar a producción
 
 Todo se carga y calcula en local; producción sólo recibe el resultado (Operaciones):
 
-- **Publicar configuración**: reglas, indicadores y sus resultados, convenios, filtros, puntos de resumen, informes REM, informativos y usuarios internos. Liviano (segundos); úsalo tras cada cambio.
+- **Publicar configuración**: reglas, indicadores y sus resultados, convenios, filtros, puntos de resumen, informes REM, informativos, usuarios internos, establecimientos y series por establecimiento. Liviano (segundos); úsalo tras cada cambio.
 - **Publicar estructura y datos**: lo marcado entre estructura REM, registros REM del año, per cápita y Fonasa del año. Incluye también la configuración.
 
 Producción queda como espejo de local con los mismos IDs: no edite estas tablas directamente en el servidor. Cada batch corre en una transacción; si falla (p. ej. registros que usan una prestación borrada en local), el servidor no cambia y se muestra el motivo.

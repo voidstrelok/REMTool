@@ -85,3 +85,9 @@ button.x { width: 1.9rem; height: 1.9rem; flex: 0 0 auto; padding: 0; color: #9b
 .fxIssues { margin: 0; padding: .55rem .8rem .55rem 1.8rem; border-radius: 9px; color: #9b2433; background: #fde8eb; font-size: .84rem; }
 .fxNote { margin: 0; padding: .55rem .8rem; border-radius: 9px; color: #8a5a00; background: #fff1cf; font-size: .86rem; }
 @media (max-width: 900px) { .rlRow.three { grid-template-columns: 1fr; } .rlEditor { max-height: none; } }
+
+/* ---- Series por establecimiento ---- */
+.matrix { overflow-x: auto; } .matrix table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.matrix th, .matrix td { padding: .5rem .7rem; border-bottom: 1px solid #e3eaf1; text-align: center; font-weight: 500; } .matrix tr > th:first-child { text-align: left; }
+.matrix thead th { color: #1e3b56; font-weight: 700; } .matrix thead small { display: block; color: #7b8798; font-weight: 500; } .matrix .link { font-size: .76rem; }
+.matrix th.group { color: #145f7d; background: #eef7f9; font-weight: 700; } .matrix input { width: 1.1rem; height: 1.1rem; accent-color: #168795; }

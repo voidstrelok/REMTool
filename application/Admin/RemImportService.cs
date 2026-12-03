@@ -57,10 +57,10 @@ public sealed class RemImportService(IDbContextFactory<RemToolDataContext> facto
             var values = cells.Select(cell => ReadNumber(sheet.Cells[cell].Value, series)).ToList();
             if (values.Any(x => x != 0)) records.Add(new Registro { id_prestacion = definition.Id, Valor = values });
         }
+        if (records.Count == 0) return new(Path.GetFileName(path), false, "No se encontraron prestaciones con datos; no se modificó la base de datos.", 0);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var previous = await db.Reporte.Where(x => x.id_establecimiento == establishment.Id && x.id_comuna == comuna.Id && x.Año == year && x.Mes == month && x.Registros.Any(r => r.Prestacion.id_version == versionId)).Select(x => x.Id).ToListAsync(ct);
         if (previous.Count > 0) { await db.Registro.Where(x => previous.Contains(x.id_reporte)).ExecuteDeleteAsync(ct); await db.Reporte.Where(x => previous.Contains(x.Id)).ExecuteDeleteAsync(ct); }
-        if (records.Count == 0) { await transaction.CommitAsync(ct); return new(Path.GetFileName(path), false, "No se encontraron prestaciones con datos; no se modificó la base de datos.", 0); }
         var report = new Reporte { id_establecimiento = establishment.Id, id_comuna = comuna.Id, Año = year, Mes = month };
         db.Reporte.Add(report); await db.SaveChangesAsync(ct);
         await BulkInsertAsync(db, report.Id, records, ct); await transaction.CommitAsync(ct);
@@ -72,7 +72,8 @@ public sealed class RemImportService(IDbContextFactory<RemToolDataContext> facto
     private static async Task BulkInsertAsync(RemToolDataContext db, int reportId, IEnumerable<Registro> records, CancellationToken ct)
     {
         if (db.Database.GetDbConnection() is not NpgsqlConnection connection) throw new InvalidOperationException("La conexión configurada no es PostgreSQL.");
-        await connection.OpenAsync(ct); await using var importer = await connection.BeginBinaryImportAsync("COPY \"REMTool\".registro (id_prestacion, id_reporte, valor) FROM STDIN (FORMAT BINARY)", ct);
+        // La transacción de EF ya abrió la conexión.
+        await using var importer = await connection.BeginBinaryImportAsync("COPY \"REMTool\".registro (id_prestacion, id_reporte, valor) FROM STDIN (FORMAT BINARY)", ct);
         foreach (var record in records) { await importer.StartRowAsync(ct); await importer.WriteAsync((long)record.id_prestacion, NpgsqlDbType.Bigint, ct); await importer.WriteAsync((long)reportId, NpgsqlDbType.Bigint, ct); await importer.WriteAsync(record.Valor.Select(x => (decimal)x).ToArray(), NpgsqlDbType.Array | NpgsqlDbType.Numeric, ct); }
         await importer.CompleteAsync(ct);
     }

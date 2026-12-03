@@ -270,11 +270,10 @@ public sealed class ConstruirRemService
         if (establecimiento is null)
             throw new ConstruirRemException($"No se encontró el establecimiento con CodDEIS '{request.CodDeis}'.");
 
-        var basePath = ObtenerRutaBase();
-        if (string.IsNullOrWhiteSpace(basePath) || !File.Exists(basePath))
-            throw new ConstruirRemException("La plantilla base de Serie A no está configurada o no existe.");
+        var plantilla = await PlantillaRem.ObtenerAsync(_db, "A", version.Id, cancellationToken)
+            ?? throw new ConstruirRemException($"No hay plantilla base para la versión '{version.Nombre}'. Súbala en el panel admin (Estructura).");
 
-        using var package = new ExcelPackage(new FileInfo(basePath));
+        using var package = new ExcelPackage(new MemoryStream(plantilla));
         var hojaNombre = package.Workbook.Worksheets["NOMBRE"]
             ?? throw new ConstruirRemException("La plantilla base no contiene la hoja 'NOMBRE'.");
         var versionBase = TextoCelda(hojaNombre, "A9");
@@ -445,10 +444,6 @@ public sealed class ConstruirRemService
         if (request.Partes is null || request.Partes.Count == 0)
             throw new ConstruirRemException("Debe incluir al menos una parte.");
     }
-
-    private string? ObtenerRutaBase() =>
-        Environment.GetEnvironmentVariable("Paths__BaseSA")
-        ?? _configuration["Paths:BaseSA"];
 
     private static void CompletarEncabezado(ExcelWorksheet hoja, Establecimiento establecimiento, string codDeis, int mes)
     {

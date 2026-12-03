@@ -11,6 +11,7 @@ import {
   Lock,
   Newspaper,
   Search,
+  Send,
   Settings,
 } from "lucide-react";
 
@@ -40,6 +41,14 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
     label: "Operación REM",
     icon: ClipboardList,
     items: [
+      {
+        id: "enviar-rem",
+        label: "Enviar REM",
+        href: "/EnviarREM",
+        description: "Envío mensual de estadísticas de los sectores (requiere usuario).",
+        icon: Send,
+        badge: "Nuevo",
+      },
       {
         id: "panel-rem",
         label: "Panel REM",
