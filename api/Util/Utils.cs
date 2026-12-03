@@ -7,9 +7,6 @@ namespace RemTool.Util
 {
     public static class Utils
     {
-        public static string RegexHoja = @"[a-zA-Z]*[0-9]*\[[^\]]*.";
-        public static string RegexCelda = @"[A-Z]+[0-9]+";
-
         public static void AddHeading(MainDocumentPart mainPart, string text, int level)
         {
             var body = mainPart.Document.Body;
@@ -32,37 +29,6 @@ namespace RemTool.Util
         {
             var body = mainPart.Document.Body;
             body.AppendChild(new Paragraph(new Run(new Text(text))));
-        }
-        public static string ParseaHojas(string regla, ExcelPackage Libro)
-        {
-            var Hoja = Libro.Workbook.Worksheets[regla.Substring(0, regla.IndexOf("["))];
-            return Regex.Replace(regla.Substring(regla.IndexOf("[")), RegexCelda, x => Extrae(x.Value, Hoja));
-
-        }
-
-        static string Extrae(string rango, ExcelWorksheet hoja)
-        {
-            if (hoja.Cells[rango].Value != null)
-            {
-                if (hoja.Cells[rango].Value == "")
-                {
-                    return "";
-                }
-                else
-                {
-                    if (hoja.Cells[rango].Value.ToString().Equals("#VALUE!"))
-                        return "''";
-                    else
-                        return hoja.Cells[rango].Value.ToString();
-
-                }
-
-            }
-            else
-            {
-                return "0";
-            }
-
         }
     }
 }

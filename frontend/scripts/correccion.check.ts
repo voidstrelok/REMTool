@@ -1,0 +1,27 @@
+// Totales y diferencias de una corrección.
+// Ejecutar: node --experimental-strip-types scripts/correccion.check.ts
+import assert from "node:assert/strict";
+import { actualesIniciales, diferencias, recalcularTotales } from "../src/lib/correccion.ts";
+import type { SeccionCorreccion } from "../src/lib/correccion.ts";
+
+const s = {
+  // B1 = A1 + A2; C1 = B1 + A3; D1 (original 100) suma A1 y una celda fuera de la sección.
+  valores: { A1: "2", A2: "3", A3: "1", B1: "5", C1: "6", D1: "100" },
+  editables: ["A1", "A2", "A3"],
+  totales: { B1: ["A1", "A2"], C1: ["B1", "A3"], D1: ["A1", "Z9"], E1: ["E1"] },
+  cambios: { A2: [3, 7] },
+} as unknown as SeccionCorreccion;
+
+const actuales = actualesIniciales(s);
+assert.deepEqual(actuales, { A1: 2, A2: 7, A3: 1 });
+assert.deepEqual(diferencias(s, actuales), { A2: 7 });
+
+actuales.A1 = 4;
+const t = recalcularTotales(s, actuales);
+assert.equal(t.B1, 11);   // 4 + 7
+assert.equal(t.C1, 12);   // anidado
+assert.equal(t.D1, 102);  // conserva lo de fuera de la sección: 100 + (4 - 2)
+assert.equal(t.E1, 0);    // circular no se cuelga
+assert.deepEqual(diferencias(s, { A1: 2, A2: 3, A3: 1 }), {}); // volver al original = sin cambios
+
+console.log("correccion.check OK");

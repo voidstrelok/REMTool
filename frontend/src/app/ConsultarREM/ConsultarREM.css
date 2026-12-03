@@ -277,29 +277,17 @@
   letter-spacing: 0.06em;
 }
 
+/* Esquema institucional: encabezado --primary, totales en tinte azul */
 .consulta-rem-tabla {
   position: relative;
-  max-height: min(68vh, 52rem);
-  overflow: auto;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.75rem;
-  background: #f8fafc;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
-  scrollbar-color: #94a3b8 transparent;
-  scrollbar-width: thin;
+  overflow-x: auto;
+  border: 1px solid #c7d2fe;
+  border-radius: 0.65rem;
+  background: #fff;
+  user-select: none;
 }
 
-.consulta-rem-tabla::-webkit-scrollbar {
-  width: 0.7rem;
-  height: 0.7rem;
-}
-
-.consulta-rem-tabla::-webkit-scrollbar-thumb {
-  border: 2px solid #f8fafc;
-  border-radius: 999px;
-  background: #94a3b8;
-}
-
+/* border-collapse: separate para que los bordes acompañen a las celdas fijas */
 .consulta-rem-tabla table {
   display: table;
   width: max-content;
@@ -307,119 +295,120 @@
   table-layout: auto;
   border-collapse: separate;
   border-spacing: 0;
-  color: #172033;
-  font-size: 0.74rem;
+  color: #0f172a;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
 .consulta-rem-tabla td {
-  min-width: 3.25rem;
+  min-width: 3.5rem;
   max-width: 9rem;
-  height: 2.05rem;
-  padding: 0.36rem 0.45rem;
-  border-right: 1px solid #d7e0ea;
-  border-bottom: 1px solid #d7e0ea;
+  padding: 5px 9px;
+  border-right: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
+  /* globals.css fija Verdana 15px en todo td */
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 12px;
   vertical-align: middle;
   white-space: nowrap;
 }
 
 .consulta-rem-tabla td.estructura {
   min-width: 7rem;
-  max-width: 13rem;
-  background: #f1f5f9;
-  color: #27364b;
-  font-size: 0.71rem;
-  font-weight: 600;
+  max-width: 14rem;
+  background: #f5f7ff;
+  color: #1e1b4b;
+  font-weight: 500;
   text-align: left;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+
+.consulta-rem-tabla td.estructura:empty {
+  background: #eef0fb;
 }
 
 .consulta-rem-tabla td.editable,
 .consulta-rem-tabla td.prestacion {
-  width: 4rem;
-  min-width: 4rem;
-  max-width: 4.5rem;
-  background: #ffffff;
-  color: #1e3a5f;
-  font-variant-numeric: tabular-nums;
+  background: #fff;
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
-.consulta-rem-tabla td.prestacion {
-  font-weight: 750;
+.consulta-rem-tabla tr.fila-prestacion:nth-child(even) td.editable,
+.consulta-rem-tabla tr.fila-prestacion:nth-child(even) td.prestacion {
+  background: #fafbff;
 }
 
 .consulta-rem-tabla td.total {
-  width: 4.25rem;
-  min-width: 4.25rem;
-  max-width: 4.75rem;
-  background: #e5f3f1;
-  color: #075e5b;
-  font-weight: 850;
-  font-variant-numeric: tabular-nums;
+  background: #e0e7ff;
+  color: var(--primary);
+  font-weight: 700;
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
+/* El importador marca como fila-total un encabezado que dice "TOTAL"; sin celdas total es encabezado */
 .consulta-rem-tabla tr.fila-encabezado td,
-.consulta-rem-tabla tr.fila-total td {
-  min-width: 4rem;
+.consulta-rem-tabla tr.fila-total:not(:has(td.total)) td {
+  min-width: 3.5rem;
   max-width: 8rem;
-  line-height: 1.15;
+  border-color: rgba(255, 255, 255, 0.18);
+  background: var(--primary);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
-.consulta-rem-tabla tr.fila-prestacion:nth-of-type(even) td.editable,
-.consulta-rem-tabla tr.fila-prestacion:nth-of-type(even) td.prestacion {
-  background: #f5f9fc;
+.consulta-rem-tabla tr.fila-total td {
+  background: #c7d2fe;
+  color: var(--primary);
+  font-weight: 700;
 }
 
 .consulta-rem-tabla tr.fila-prestacion:hover td {
-  background: #edf6ff;
+  background-image: linear-gradient(rgba(14, 165, 233, 0.1), rgba(14, 165, 233, 0.1));
 }
 
-.consulta-rem-tabla tr.fila-prestacion:hover td.total {
-  background: #d8eeeb;
-}
-
-.consulta-rem-tabla tr.fila-total td,
-.consulta-rem-tabla tr.fila-encabezado td {
-  background: #e8eef6;
-  color: #1f3a5a;
-  font-weight: 800;
-  letter-spacing: 0.01em;
-}
-
-.consulta-rem-tabla tr.fila-encabezado td {
-  background: #dff1f4;
-  color: #0b4f60;
-  font-size: 0.69rem;
-}
-
-/* The title row is removed before rendering; these two rows are the
-   compact, frozen header of the REM section. */
-.consulta-rem-tabla .rem-seccion > tr:nth-child(1) > td {
+/* Columnas de estructura fijas a la izquierda (posición `left` asignada desde TablaRem) */
+.consulta-rem-tabla td.rem-fija {
   position: sticky;
-  z-index: 4;
-  top: 0;
-  background: #e8eef6;
-  box-shadow: 0 1px 0 #b8c7d8;
+  z-index: 2;
 }
 
-.consulta-rem-tabla .rem-seccion > tr:nth-child(2) > td {
-  position: sticky;
-  z-index: 3;
-  top: 2.95rem;
-  background: #dff1f4;
-  box-shadow: 0 1px 0 #b8c7d8;
+.consulta-rem-tabla td.rem-fija-ultima {
+  box-shadow: 3px 0 5px -2px rgba(0, 0, 132, 0.25);
 }
 
-.consulta-rem-tabla td.rem-valor-cargado {
-  box-shadow: inset 0 0 0 1px rgba(28, 123, 160, 0.18);
+/* Selección de celdas */
+.consulta-rem-tabla td.rem-sel {
+  background-image: linear-gradient(rgba(14, 165, 233, 0.22), rgba(14, 165, 233, 0.22));
 }
 
-.consulta-rem-tabla td.total.rem-valor-cargado {
-  box-shadow: inset 0 0 0 1px rgba(13, 148, 136, 0.34);
+.consulta-rem-tabla td.rem-sel-ancla {
+  box-shadow: inset 0 0 0 2px #0ea5e9;
+}
+
+.consulta-rem-tabla td.rem-fija-ultima.rem-sel-ancla {
+  box-shadow: inset 0 0 0 2px #0ea5e9, 3px 0 5px -2px rgba(0, 0, 132, 0.25);
+}
+
+.consulta-rem-globo {
+  position: fixed;
+  z-index: 50;
+  padding: 0.3rem 0.6rem;
+  border-radius: 0.4rem;
+  background: #1f2937;
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 
 .consulta-rem-vacio {
@@ -444,9 +433,27 @@
   .consulta-rem-tabla-hint {
     display: none;
   }
+}
 
-  .consulta-rem-tabla td {
-    min-width: 3.5rem;
-    padding: 0.38rem 0.45rem;
-  }
+/* Corrección de REM (components/TablaCorreccion.tsx) */
+.consulta-rem-tabla td[contenteditable] {
+  user-select: text;
+  cursor: text;
+  box-shadow: inset 0 0 0 1px #a5b4fc;
+}
+
+.consulta-rem-tabla td[contenteditable]:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.consulta-rem-tabla td.correccion-cambio {
+  background: #fef3c7 !important;
+  color: #78350f;
+  font-weight: 700;
+}
+
+.consulta-rem-tabla td.correccion-invalida {
+  background: #fee2e2 !important;
+  color: #991b1b;
 }

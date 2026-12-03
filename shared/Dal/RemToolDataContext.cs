@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 
 namespace RemTool.Shared
 {
@@ -7,16 +6,6 @@ namespace RemTool.Shared
     {
         public RemToolDataContext(DbContextOptions<RemToolDataContext> options) : base(options)
         {
-        }
-
-        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
-        {
-#if DEBUG
-            optionsBuilder.LogTo(Console.WriteLine, LogLevel.Warning)
-                .EnableSensitiveDataLogging()
-                .EnableDetailedErrors();
-#endif
-            base.OnConfiguring(optionsBuilder);
         }
 
         public virtual DbSet<HojaRem> HojaRem { get; set; }
@@ -53,6 +42,7 @@ namespace RemTool.Shared
         public virtual DbSet<FiltroEstablecimiento> FiltroEstablecimiento { get; set; }
         public virtual DbSet<PuntoResumen> PuntoResumen { get; set; }
         public virtual DbSet<Informativo> Informativo { get; set; }
+        public virtual DbSet<InformeRem> InformeRem { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -82,7 +72,7 @@ namespace RemTool.Shared
             modelBuilder.ApplyConfiguration(new FiltroEstablecimientoEntityTypeConfiguration());
             modelBuilder.ApplyConfiguration(new PuntoResumenEntityTypeConfiguration());
             modelBuilder.ApplyConfiguration(new InformativoEntityTypeConfiguration());
-
+            modelBuilder.ApplyConfiguration(new InformeRemEntityTypeConfiguration());
             base.OnModelCreating(modelBuilder);
         }
     }

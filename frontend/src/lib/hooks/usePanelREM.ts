@@ -49,6 +49,9 @@ export interface PanelEntry {
   advertencias: string[];
   datos: { prestacion: string; valores: string[] }[];
   complementarias: PanelAttachment[];
+  /** Viene de una entrega del sector: sólo lectura, no se guarda en el navegador. */
+  deEntrega?: boolean;
+  justificaciones?: Record<string, string>;
 }
 
 function readAll(): PanelEntry[] {

@@ -8,8 +8,10 @@ import {
   FileImage,
   FolderOpen,
   Layers3,
+  Lock,
   Newspaper,
   Search,
+  Send,
   Settings,
 } from "lucide-react";
 
@@ -39,6 +41,14 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
     label: "Operación REM",
     icon: ClipboardList,
     items: [
+      {
+        id: "enviar-rem",
+        label: "Enviar REM",
+        href: "/EnviarREM",
+        description: "Envío mensual de estadísticas de los sectores (requiere usuario).",
+        icon: Send,
+        badge: "Nuevo",
+      },
       {
         id: "panel-rem",
         label: "Panel REM",
@@ -139,21 +149,26 @@ export const NAVIGATION_SECTIONS: readonly NavigationSection[] = [
         icon: Newspaper,
       },
       {
-        id: "consolidados-excel",
-        label: "Consolidados Excel",
-        href: "/Consolidados",
-        description: "Descargue los consolidados para filtrar por establecimiento, mes y sector en Excel.",
-        icon: FolderOpen,
-      },
-      {
-        id: "repositorio-rem",
-        label: "Repositorio REM",
-        href: "https://drive.google.com/drive/folders/1vlCWcZMrdayOv5n8-ev1PstQCQIoSQCT?usp=sharing",
-        description: "Archivos REM y consolidados en Google Drive.",
-        icon: ExternalLink,
-        external: true,
+        id: "panel-interno",
+        label: "Panel interno",
+        href: "/Interno",
+        description: "Herramientas internas del departamento (requiere usuario).",
+        icon: Lock,
+        badge: "Nuevo",
       },
     ],
+  },
+];
+
+// Enlaces directos de la navbar (sin desplegable).
+export const NAVIGATION_LINKS: readonly NavigationItem[] = [
+  {
+    id: "repositorio-rem",
+    label: "Repositorio REM",
+    href: "https://drive.google.com/drive/folders/1vlCWcZMrdayOv5n8-ev1PstQCQIoSQCT?usp=sharing",
+    description: "Archivos REM y consolidados en Google Drive.",
+    icon: ExternalLink,
+    external: true,
   },
 ];
 

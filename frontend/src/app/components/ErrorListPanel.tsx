@@ -6,7 +6,7 @@ import type { PanelEntry } from "@/lib/hooks/usePanelREM";
 interface Props {
   entry: PanelEntry | null;
   onClose: () => void;
-  onRemove: () => void;
+  onRemove?: () => void;
   onAttach?: () => void;
   onRemoveAttachment?: (attachmentKey: string) => void;
   attaching?: boolean;
@@ -65,9 +65,9 @@ export default function ErrorListPanel({ entry, onClose, onRemove, onAttach, onR
 
           {entry.validaciones.length > 0 && <section><h3 className="font-semibold text-sm mb-2 text-amber-700">Inconsistencias de selección</h3><ul className="flex flex-col gap-2">{entry.validaciones.map((validation, index) => <li key={`${validation.campo}-${index}`} className="p-3 rounded-lg text-sm text-amber-800 bg-amber-50 border border-amber-300"><strong>{validation.campo}:</strong> {validation.mensaje}<div className="text-xs mt-1">Esperado: {validation.esperado} · Encontrado: {validation.encontrado}</div></li>)}</ul></section>}
 
-          {hasErrores && <section><div className="flex items-center gap-2 mb-3"><XCircle size={16} style={{ color: "var(--error)" }} /><h3 className="font-semibold text-sm" style={{ color: "var(--error-dark)" }}>Errores ({entry.errores.length})</h3></div><ul className="flex flex-col gap-2">{entry.errores.map((error, index) => <li key={index} className="p-3 rounded-lg text-sm" style={{ background: "var(--error-bg)", border: "1px solid var(--error)", color: "var(--error-dark)" }}>{error}</li>)}</ul></section>}
+          {hasErrores && <section><div className="flex items-center gap-2 mb-3"><XCircle size={16} style={{ color: "var(--error)" }} /><h3 className="font-semibold text-sm" style={{ color: "var(--error-dark)" }}>Errores ({entry.errores.length})</h3></div><ul className="flex flex-col gap-2">{entry.errores.map((error, index) => <li key={index} className="p-3 rounded-lg text-sm" style={{ background: "var(--error-bg)", border: "1px solid var(--error)", color: "var(--error-dark)" }}>{error}{entry.justificaciones?.[error] && <span className="mt-1 block italic whitespace-pre-wrap">Justificación: {entry.justificaciones[error]}</span>}</li>)}</ul></section>}
 
-          {hasAdvertencias && <section><div className="flex items-center gap-2 mb-3"><AlertTriangle size={16} className="text-amber-600" /><h3 className="font-semibold text-sm text-amber-700">Advertencias ({entry.advertencias.length})</h3></div><ul className="flex flex-col gap-2">{entry.advertencias.map((warning, index) => <li key={index} className="p-3 rounded-lg text-sm bg-amber-50 border border-amber-300 text-amber-800">{warning}</li>)}</ul></section>}
+          {hasAdvertencias && <section><div className="flex items-center gap-2 mb-3"><AlertTriangle size={16} className="text-amber-600" /><h3 className="font-semibold text-sm text-amber-700">Advertencias ({entry.advertencias.length})</h3></div><ul className="flex flex-col gap-2">{entry.advertencias.map((warning, index) => <li key={index} className="p-3 rounded-lg text-sm bg-amber-50 border border-amber-300 text-amber-800">{warning}{entry.justificaciones?.[warning] && <span className="mt-1 block italic whitespace-pre-wrap">Comentario: {entry.justificaciones[warning]}</span>}</li>)}</ul></section>}
 
           {!hasErrores && !hasAdvertencias && <p className="text-sm" style={{ color: "var(--text-light)" }}>Sin errores ni advertencias detectados.</p>}
 
@@ -91,7 +91,7 @@ export default function ErrorListPanel({ entry, onClose, onRemove, onAttach, onR
           </section>
         </div>
 
-        <div className="p-5" style={{ borderTop: "1px solid var(--border)" }}><button onClick={onRemove} className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm" style={{ color: "var(--error-dark)", border: "1px solid var(--error)" }}><Trash2 size={15} />Eliminar de la revisión</button></div>
+        {onRemove && <div className="p-5" style={{ borderTop: "1px solid var(--border)" }}><button onClick={onRemove} className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm" style={{ color: "var(--error-dark)", border: "1px solid var(--error)" }}><Trash2 size={15} />Eliminar de la revisión</button></div>}
       </aside>
     </>
   );

@@ -17,7 +17,10 @@ import {
 import ErrorListPanel from "@/app/components/ErrorListPanel";
 import { usePanelREM, type PanelAttachment, type PanelEntry } from "@/lib/hooks/usePanelREM";
 import { exportRevisionWord } from "@/lib/exportRevision";
+import { entradasPanel, panelKey, unirEntradas, type Entrega } from "@/lib/entrega";
 import Breadcrumbs from "../components/Breadcrumbs";
+import CorreccionesSectores from "./CorreccionesSectores";
+import EntregasPeriodo from "./EntregasPeriodo";
 
 const API = process.env.NEXT_PUBLIC_API ?? "";
 
@@ -76,10 +79,6 @@ function previousPeriod() {
   };
 }
 
-function entryKey(serie: string, codDeis: string, mes: number, año: number) {
-  return `${serie}_${codDeis}_${mes}_${año}`;
-}
-
 function statusLabel(item: UploadItem) {
   if (item.status === "pendiente") return "Pendiente";
   if (item.status === "analizando") return "Analizando...";
@@ -134,7 +133,10 @@ export default function PanelREMPage() {
   const [selectedAño, setSelectedAño] = useState(() => previousPeriod().year);
   const [selectedSector, setSelectedSector] = useState("");
   const [sectores, setSectores] = useState<{ id: number; nombre: string }[]>([]);
-  const [allEntries, setAllEntries] = useState<PanelEntry[]>([]);
+  const [localEntries, setLocalEntries] = useState<PanelEntry[]>([]);
+  const [entregas, setEntregas] = useState<Entrega[]>([]);
+  const allEntries = useMemo(() => unirEntradas(localEntries, entregas.flatMap(entradasPanel)), [localEntries, entregas]);
+  const resumenPedido = useRef(0);
   const [resumenes, setResumenes] = useState<ResumenResponse[]>([]);
   const [uploadQueue, setUploadQueue] = useState<UploadItem[]>([]);
   const [resumenLoading, setResumenLoading] = useState(false);
@@ -198,7 +200,7 @@ export default function PanelREMPage() {
   }, [activeEntries]);
 
   const refreshAllEntries = useCallback(() => {
-    setAllEntries(getAllEntries());
+    setLocalEntries(getAllEntries());
   }, [getAllEntries]);
 
   useEffect(() => {
@@ -213,8 +215,10 @@ export default function PanelREMPage() {
   }, []);
 
   const recalcularResumen = useCallback(async (entries: PanelEntry[]) => {
+    const pedido = ++resumenPedido.current;
     if (entries.length === 0) {
       setResumenes([]);
+      setResumenLoading(false);
       return;
     }
 
@@ -267,6 +271,7 @@ export default function PanelREMPage() {
       })
     );
 
+    if (pedido !== resumenPedido.current) return; // llegó tarde: ya se pidió otro resumen
     setResumenes(respuestas.sort((a, b) => a.serie.localeCompare(b.serie)));
     setResumenLoading(false);
   }, [selectedAño, selectedMes]);
@@ -322,7 +327,7 @@ export default function PanelREMPage() {
         const mesDetectado = Number(data.mes) || selectedMes;
         const añoDetectado = Number(data.año) || selectedAño;
         const entry: PanelEntry = {
-          key: entryKey(serie, codDeis, mesDetectado, añoDetectado),
+          key: panelKey(serie, codDeis, mesDetectado, añoDetectado),
           contexto: { mes: selectedMes, año: selectedAño },
           codDeis: data.codDeis,
           nombreEstablecimiento: data.nombreEstablecimiento,
@@ -505,7 +510,7 @@ export default function PanelREMPage() {
   const handleClearAll = () => {
     if (!window.confirm("¿Limpiar todas las revisiones guardadas en este navegador?")) return;
     clearAll();
-    setAllEntries([]);
+    setLocalEntries([]);
     setResumenes([]);
     setUploadQueue([]);
     setSelectedEntry(null);
@@ -580,6 +585,9 @@ export default function PanelREMPage() {
           </select>
         </label>
       </section>
+
+      <EntregasPeriodo mes={selectedMes} año={selectedAño} sector={selectedSector} onAbiertas={setEntregas} />
+      <CorreccionesSectores />
 
       <section
         onDragOver={(event) => { event.preventDefault(); setIsDragging(true); }}
@@ -659,8 +667,8 @@ export default function PanelREMPage() {
                             const isDownloading = downloadingKey === entry.key;
                             const isAttaching = attachingKey === entry.key;
                             return <div key={entry.key} onClick={() => setSelectedEntry(entry)} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setSelectedEntry(entry); }} className="text-left p-3 rounded-lg flex items-center justify-between gap-3 cursor-pointer" style={{ background: entry.incluidoEnResumen ? "var(--bg)" : "#fffbeb", border: `1px solid ${entry.incluidoEnResumen ? "var(--border)" : "#f59e0b"}` }}>
-                              <span className="flex items-center gap-3 min-w-0"><FileText size={15} style={{ color: "var(--primary)" }} /><span className="min-w-0"><span className="block text-sm font-semibold truncate" style={{ color: "var(--text)" }}>{entry.nombreArchivo}</span><span className="block text-xs truncate" style={{ color: "var(--text-light)" }}>{entry.nombreEstablecimiento || "Establecimiento no identificado"}{entry.complementarias.length > 0 ? ` · ${entry.complementarias.length} complementaria(s)` : ""}</span></span></span>
-                              <span className="flex items-center gap-2 shrink-0"><span className="flex items-center gap-2">{!entry.incluidoEnResumen && <span className="text-xs text-amber-700">Excluida</span>}{entry.errores.length > 0 ? <XCircle size={17} style={{ color: "var(--error)" }} /> : entry.advertencias.length > 0 ? <AlertTriangle size={17} className="text-amber-600" /> : <CheckCircle2 size={17} style={{ color: "var(--success)" }} />}</span><span className="flex items-center gap-1.5" onClick={(event) => event.stopPropagation()}><button type="button" onClick={() => void handleDownload(entry)} disabled={!isSerieA || Boolean(downloadingKey) || Boolean(attachingKey)} title={isSerieA ? "Descargar REM consolidado" : "Disponible inicialmente sólo para Serie A"} className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" style={{ color: "var(--primary)", border: "1px solid var(--primary)" }}>{isDownloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}{isDownloading ? "Generando..." : "Descargar"}</button><button type="button" onClick={() => handleAttachmentRequest(entry)} disabled={!isSerieA || Boolean(attachingKey) || Boolean(downloadingKey)} title={isSerieA ? "Adjuntar y sumar planilla" : "Disponible inicialmente sólo para Serie A"} className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" style={{ color: "var(--text)", border: "1px solid var(--border)" }}>{isAttaching ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}{isAttaching ? "Adjuntando..." : "Adjuntar / sumar"}</button></span></span>
+                              <span className="flex items-center gap-3 min-w-0"><FileText size={15} style={{ color: "var(--primary)" }} /><span className="min-w-0"><span className="block text-sm font-semibold truncate" style={{ color: "var(--text)" }}>{entry.nombreArchivo}</span><span className="block text-xs truncate" style={{ color: "var(--text-light)" }}>{entry.nombreEstablecimiento || "Establecimiento no identificado"}{entry.complementarias.length > 0 ? ` · ${entry.complementarias.length} complementaria(s)` : ""}{entry.deEntrega ? " · subida por el sector" : ""}</span></span></span>
+                              <span className="flex items-center gap-2 shrink-0"><span className="flex items-center gap-2">{!entry.incluidoEnResumen && <span className="text-xs text-amber-700">Excluida</span>}{entry.errores.length > 0 ? <XCircle size={17} style={{ color: "var(--error)" }} /> : entry.advertencias.length > 0 ? <AlertTriangle size={17} className="text-amber-600" /> : <CheckCircle2 size={17} style={{ color: "var(--success)" }} />}</span><span className="flex items-center gap-1.5" onClick={(event) => event.stopPropagation()}><button type="button" onClick={() => void handleDownload(entry)} disabled={!isSerieA || Boolean(downloadingKey) || Boolean(attachingKey)} title={isSerieA ? "Descargar REM consolidado" : "Disponible inicialmente sólo para Serie A"} className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" style={{ color: "var(--primary)", border: "1px solid var(--primary)" }}>{isDownloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}{isDownloading ? "Generando..." : "Descargar"}</button><button type="button" onClick={() => handleAttachmentRequest(entry)} disabled={!isSerieA || entry.deEntrega || Boolean(attachingKey) || Boolean(downloadingKey)} title={entry.deEntrega ? "Enviada por el sector: las complementarias las adjunta el sector" : isSerieA ? "Adjuntar y sumar planilla" : "Disponible inicialmente sólo para Serie A"} className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed" style={{ color: "var(--text)", border: "1px solid var(--border)" }}>{isAttaching ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}{isAttaching ? "Adjuntando..." : "Adjuntar / sumar"}</button></span></span>
                             </div>;
                           })}
                         </div>
@@ -674,7 +682,7 @@ export default function PanelREMPage() {
         )}
       </section>
 
-      {selectedEntry && <ErrorListPanel entry={selectedEntry} onClose={() => setSelectedEntry(null)} onRemove={() => handleRemove(selectedEntry)} onAttach={() => handleAttachmentRequest(selectedEntry)} onRemoveAttachment={(attachmentKey) => handleRemoveAttachment(selectedEntry, attachmentKey)} attaching={attachingKey === selectedEntry.key} />}
+      {selectedEntry && <ErrorListPanel entry={selectedEntry} onClose={() => setSelectedEntry(null)} {...(selectedEntry.deEntrega ? {} : { onRemove: () => handleRemove(selectedEntry), onAttach: () => handleAttachmentRequest(selectedEntry), onRemoveAttachment: (attachmentKey: string) => handleRemoveAttachment(selectedEntry, attachmentKey) })} attaching={attachingKey === selectedEntry.key} />}
     </div>
   );
 }
