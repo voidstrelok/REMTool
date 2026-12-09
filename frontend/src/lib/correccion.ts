@@ -20,6 +20,8 @@ export interface Correccion {
   id: number; idSector: number; sector: string; idEstablecimiento: number; codDeis: string; establecimiento: string;
   serie: string; version: string; mes: number; año: number; estado: EstadoEntrega; motivo: string | null;
   creadoPor: string; creadoEn: string; enviadaEn: string | null; aceptadaEn: string | null; tieneOriginal: boolean;
+  /** Hay plantilla base para la versión de la planilla (descargas sobre plantilla). */
+  tienePlantilla: boolean;
   disponibles: { id: number; hoja: string; nombre: string }[];
   secciones: SeccionCorreccion[];
   eventos: Evento[];
@@ -60,4 +62,24 @@ export const actualesIniciales = (s: SeccionCorreccion): Record<string, number> 
 export const diferencias = (s: SeccionCorreccion, actuales: Record<string, number>): Record<string, number> =>
   Object.fromEntries(Object.entries(actuales).filter(([c, v]) => v !== base(s, c)));
 
-export const totalCambios = (c: Correccion) => c.secciones.reduce((n, s) => n + Object.keys(s.cambios).length, 0);
+/** Celda desplazada: desplazar("Z9", 1, 2) = "AB10". */
+export function desplazar(celda: string, filas: number, columnas: number): string {
+  const m = /^([A-Z]+)(\d+)$/i.exec(celda);
+  if (!m) return "";
+  let n = [...m[1].toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) + columnas;
+  let col = "";
+  for (; n > 0; n = Math.floor((n - 1) / 26)) col = String.fromCharCode(65 + (n - 1) % 26) + col;
+  return col + (Number(m[2]) + filas);
+}
+
+/** Texto copiado de Excel → filas de celdas (tabulador y salto de línea). */
+export const leerPegado = (texto: string): string[][] =>
+  texto.replace(/(\r?\n)+$/, "").split(/\r?\n/).map(f => f.split("\t"));
+
+/** Texto de una celda → entero, "" si está vacía, null si no es válido. Acepta separador de miles con punto. */
+export function leerNumero(texto: string): number | "" | null {
+  const t = texto.replace(/[\s .]/g, "");
+  return t === "" ? "" : /^\d+$/.test(t) ? Number(t) : null;
+}
+
+export const totalCambios =(c: Correccion) => c.secciones.reduce((n, s) => n + Object.keys(s.cambios).length, 0);

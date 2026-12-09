@@ -445,7 +445,7 @@ public sealed class ConstruirRemService
             throw new ConstruirRemException("Debe incluir al menos una parte.");
     }
 
-    private static void CompletarEncabezado(ExcelWorksheet hoja, Establecimiento establecimiento, string codDeis, int mes)
+    internal static void CompletarEncabezado(ExcelWorksheet hoja, Establecimiento establecimiento, string codDeis, int mes)
     {
         hoja.Cells["B3"].Value = establecimiento.Nombre;
         for (var index = 0; index < 6; index++)

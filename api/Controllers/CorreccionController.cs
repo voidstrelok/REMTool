@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using OfficeOpenXml;
+using RemTool.Services;
 using RemTool.Shared;
 using Cambios = System.Collections.Generic.Dictionary<string, System.Collections.Generic.Dictionary<string, int[]>>;
 using Registros = System.Collections.Generic.Dictionary<int, RemTool.Controllers.ConsultaREMController.RegistroConsultaDto>;
@@ -229,6 +230,54 @@ public sealed class CorreccionController(RemToolDataContext db) : ControllerBase
         return File(package.GetAsByteArray(), "application/vnd.ms-excel.sheet.macroEnabled.12", $"{Path.GetFileNameWithoutExtension(original.Nombre)}-corregido.xlsm");
     }
 
+    /// <summary>
+    /// La plantilla base de la versión de la planilla, con los datos del mes del establecimiento (reporte cargado o planilla
+    /// enviada con sus complementarias) y la corrección escrita encima. soloSecciones: sólo las secciones corregidas.
+    /// </summary>
+    [HttpGet("{id:int}/plantilla"), Authorize]
+    public async Task<IActionResult> Plantilla(int id, bool soloSecciones, CancellationToken ct)
+    {
+        var c = await FilaAsync(id, ct);
+        if (c is null) return NoEncontrada();
+        var plantilla = await PlantillaRem.ObtenerAsync(db, c.Serie, c.IdVersion, ct);
+        if (plantilla is null) return NotFound(new { error = $"No hay plantilla base para la versión {c.Version}. Súbala en el panel admin (Estructura)." });
+
+        var cambios = Leer(c.Cambios);
+        var ids = cambios.Keys.Select(long.Parse).ToList();
+        var datos = await DatosAsync(c, ct);
+        var prestaciones = await db.Prestacion.AsNoTracking().Include(p => p.HojaRem).Include(p => p.Coordenadas)
+            .Where(p => p.id_version == c.IdVersion && (!soloSecciones || (p.IdSeccion != null && ids.Contains(p.IdSeccion.Value))))
+            .ToListAsync(ct);
+        var hojas = await db.SeccionRem.AsNoTracking().Where(s => ids.Contains(s.Id))
+            .Select(s => new { s.Id, Hoja = s.VersionHoja!.HojaRem.Nombre }).ToDictionaryAsync(s => s.Id.ToString(CultureInfo.InvariantCulture), s => s.Hoja, ct);
+        var establecimiento = await db.Establecimiento.AsNoTracking().FirstAsync(e => e.Id == c.IdEstablecimiento, ct);
+
+        using var package = new ExcelPackage(new MemoryStream(plantilla));
+        if (package.Workbook.Worksheets["NOMBRE"] is { } nombre && c.CodDeis.Length == 6)
+            ConstruirRemService.CompletarEncabezado(nombre, establecimiento, c.CodDeis, c.Mes);
+
+        // Mismas coordenadas que ConstruirTabla; fórmulas y celdas bloqueadas de la plantilla no se tocan.
+        foreach (var p in prestaciones)
+        {
+            if (!datos.TryGetValue(p.Id, out var registro) || package.Workbook.Worksheets[p.HojaRem.Nombre] is not { } hoja) continue;
+            var coordenadas = p.Coordenadas.Count > 0 ? p.Coordenadas.OrderBy(x => x.Orden).Select(x => x.CeldaBase).ToList() : p.Coordenada;
+            for (var i = 0; i < coordenadas.Count && i < registro.Valores.Count; i++)
+            {
+                var celda = hoja.Cells[coordenadas[i]];
+                if (string.IsNullOrWhiteSpace(celda.Formula) && !celda.Style.Locked) celda.Value = registro.Valores[i];
+            }
+        }
+        foreach (var (seccion, celdas) in cambios)
+        {
+            var hoja = hojas.TryGetValue(seccion, out var nombreHoja) ? package.Workbook.Worksheets[nombreHoja] : null;
+            if (hoja is null) return BadRequest(new { error = $"La plantilla base no tiene la hoja {nombreHoja ?? seccion} de la corrección." });
+            foreach (var (celda, valor) in celdas) hoja.Cells[celda].Value = valor[1];
+        }
+        package.Workbook.Calculate();
+        return File(package.GetAsByteArray(), "application/vnd.ms-excel.sheet.macroEnabled.12",
+            $"{c.CodDeis}{c.Serie}{c.Mes:D2}-{(soloSecciones ? "secciones-corregidas" : "corregido")}.xlsm");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     Task<long> SectorAsync(CancellationToken ct) => db.Database.SqlQuery<long>($"""
@@ -287,11 +336,15 @@ public sealed class CorreccionController(RemToolDataContext db) : ControllerBase
                 .Select(g => new ConsultaREMController.RegistroConsultaDto { IdPrestacion = g.id_prestacion, Valores = g.Valor })
                 .ToListAsync(ct));
 
-        var json = (await Planilla<string>(c, """SELECT p.analisis::text AS "Value" """, "ORDER BY p.subido_en DESC LIMIT 1").ToListAsync(ct)).FirstOrDefault();
-        if (json is null) return [];
+        // Sin reporte: la planilla base enviada más sus complementarias (el mes compilado).
+        var idBase = (await Planilla<int>(c, """SELECT p.id AS "Value" """, "ORDER BY p.subido_en DESC LIMIT 1").ToListAsync(ct)).Cast<int?>().FirstOrDefault();
+        if (idBase is null) return [];
+        var jsons = await db.Database.SqlQuery<string>($"""
+            SELECT analisis::text AS "Value" FROM "REMTool".planilla_rem WHERE id = {idBase} OR id_base = {idBase}
+            """).ToListAsync(ct);
         var ids = (await db.Prestacion.AsNoTracking().Where(p => p.id_version == c.IdVersion).Select(p => new { p.Id, p.CodigoPrestacion }).ToListAsync(ct))
             .DistinctBy(p => p.CodigoPrestacion).ToDictionary(p => p.CodigoPrestacion, p => p.Id);
-        return ConsultaREMController.ConsolidarRegistros(JsonSerializer.Deserialize<AnalisisRemDTO>(json, Web)!.Datos
+        return ConsultaREMController.ConsolidarRegistros(jsons.SelectMany(j => JsonSerializer.Deserialize<AnalisisRemDTO>(j, Web)!.Datos)
             .Where(d => ids.ContainsKey(d.Prestacion))
             .Select(d => new ConsultaREMController.RegistroConsultaDto { IdPrestacion = ids[d.Prestacion], Valores = d.Valores.Select(v => Entero(v)).ToList() }));
     }
@@ -321,10 +374,13 @@ public sealed class CorreccionController(RemToolDataContext db) : ControllerBase
             FROM "REMTool".correccion_evento WHERE id_correccion = {c.Id} ORDER BY fecha, id
             """).ToListAsync(ct);
         var tieneOriginal = (await Planilla<int>(c, """SELECT 1 AS "Value" """, "AND p.archivo IS NOT NULL LIMIT 1").ToListAsync(ct)).Count > 0;
+        var tienePlantilla = await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT 1 FROM "REMTool".plantilla_rem WHERE id = {c.IdVersion}) AS "Value"
+            """).SingleAsync(ct);
         return new
         {
             c.Id, c.IdSector, c.Sector, c.IdEstablecimiento, c.CodDeis, c.Establecimiento, c.Serie, c.Version, c.Mes, c.Año, c.Estado,
-            c.Motivo, c.CreadoPor, c.CreadoEn, c.EnviadaEn, c.AceptadaEn, tieneOriginal, disponibles, eventos,
+            c.Motivo, c.CreadoPor, c.CreadoEn, c.EnviadaEn, c.AceptadaEn, tieneOriginal, tienePlantilla, disponibles, eventos,
             secciones = secciones.Select(s => Seccion(s, ConsultaREMController.ConstruirTabla(s, datos, true), cambios[s.Id.ToString(CultureInfo.InvariantCulture)])),
         };
     }

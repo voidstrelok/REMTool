@@ -211,7 +211,7 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
         </select>
       </label>
       {ocupado && <Loader2 className="mb-2 animate-spin" aria-hidden />}
-      <p className="basis-full" style={suave}>Cada sección se carga con la información actual. Escriba en las celdas con borde; los totales se recalculan y el cambio se guarda al salir de la celda.</p>
+      <p className="basis-full" style={suave}>Cada sección se carga con la información actual. Escriba en las celdas con borde (si sale sin escribir, conserva su valor; Esc deshace) o pegue un rango copiado de Excel desde su primera celda. Los totales se recalculan y el cambio se guarda al salir de la celda.</p>
     </section>}
 
     {c.secciones.length === 0 && <p className="text-sm" style={suave}>{editable ? "Aún no agrega secciones." : "Sin secciones."}</p>}

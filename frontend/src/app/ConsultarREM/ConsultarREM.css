@@ -447,6 +447,13 @@
   outline-offset: -2px;
 }
 
+/* Al entrar a la celda se vacía y el valor previo queda como placeholder. */
+.consulta-rem-tabla td[contenteditable]:empty::before {
+  content: attr(data-previo);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
 .consulta-rem-tabla td.correccion-cambio {
   background: #fef3c7 !important;
   color: #78350f;

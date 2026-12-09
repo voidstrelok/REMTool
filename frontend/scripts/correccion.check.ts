@@ -1,7 +1,7 @@
 // Totales y diferencias de una corrección.
 // Ejecutar: node --experimental-strip-types scripts/correccion.check.ts
 import assert from "node:assert/strict";
-import { actualesIniciales, diferencias, recalcularTotales } from "../src/lib/correccion.ts";
+import { actualesIniciales, desplazar, diferencias, leerNumero, leerPegado, recalcularTotales } from "../src/lib/correccion.ts";
 import type { SeccionCorreccion } from "../src/lib/correccion.ts";
 
 const s = {
@@ -23,5 +23,15 @@ assert.equal(t.C1, 12);   // anidado
 assert.equal(t.D1, 102);  // conserva lo de fuera de la sección: 100 + (4 - 2)
 assert.equal(t.E1, 0);    // circular no se cuelga
 assert.deepEqual(diferencias(s, { A1: 2, A2: 3, A3: 1 }), {}); // volver al original = sin cambios
+
+// Pegado desde Excel.
+assert.equal(desplazar("C12", 0, 0), "C12");
+assert.equal(desplazar("Z9", 1, 2), "AB10");
+assert.equal(desplazar("AZ1", 0, 1), "BA1");
+assert.deepEqual(leerPegado("1\t2\r\n3\t\r\n"), [["1", "2"], ["3", ""]]);
+assert.equal(leerNumero(" 1.234 "), 1234);
+assert.equal(leerNumero(""), "");
+assert.equal(leerNumero("-3"), null);
+assert.equal(leerNumero("1,5"), null);
 
 console.log("correccion.check OK");

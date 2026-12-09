@@ -76,20 +76,33 @@ function Revision({ c, onResuelta, onError }: { c: Correccion; onResuelta: (c: C
     setOcupado(false);
   };
 
-  const descargar = async () => {
+  const prefijo = `${c.codDeis}${c.serie}${String(c.mes).padStart(2, "0")}`;
+  const descargar = async (ruta: string, nombre: string) => {
     onError("");
-    try { await internoDescargar(`correccion/${c.id}/archivo`, `${c.codDeis}${c.serie}${String(c.mes).padStart(2, "0")}-corregido.xlsm`); } catch (e) { onError(mensaje(e)); }
+    try { await internoDescargar(`correccion/${c.id}/${ruta}`, `${prefijo}-${nombre}.xlsm`); } catch (e) { onError(mensaje(e)); }
   };
+  const sinPlantilla = `No hay plantilla base para la versión ${c.version}: súbala en el panel admin (Estructura).`;
 
   return <div className="mt-3 flex flex-col gap-3">
     {c.motivo && <p className="whitespace-pre-wrap rounded-lg border p-3" style={tarjeta}><strong>Motivo del sector:</strong> {c.motivo}</p>}
     <div className="flex flex-wrap items-center gap-2">
-      <Button variant="outline" disabled={!c.tieneOriginal} onClick={() => void descargar()}
+      <Button variant="outline" disabled={!c.tieneOriginal} onClick={() => void descargar("archivo", "corregido")}
         title={c.tieneOriginal ? "Archivo que subió el sector por Enviar REM, con estas correcciones aplicadas" : "No está el archivo original (no se envió por Enviar REM o ya se eliminó)"}>
         <Download aria-hidden />Planilla corregida (.xlsm)
       </Button>
       {!c.tieneOriginal && <span style={suave}>Sin archivo original: aplique los cambios en su copia.</span>}
     </div>
+    {c.estado === "aceptada" && <div className="flex flex-wrap items-center gap-2">
+      <Button disabled={!c.tienePlantilla} onClick={() => void descargar("plantilla", "mes-corregido")}
+        title={c.tienePlantilla ? `Plantilla base ${c.version} con todo el mes del establecimiento y la corrección aplicada` : sinPlantilla}>
+        <Download aria-hidden />Mes compilado corregido (.xlsm)
+      </Button>
+      <Button variant="outline" disabled={!c.tienePlantilla} onClick={() => void descargar("plantilla?soloSecciones=true", "secciones-corregidas")}
+        title={c.tienePlantilla ? `Plantilla base ${c.version} sólo con las secciones corregidas` : sinPlantilla}>
+        <Download aria-hidden />Sólo secciones corregidas (.xlsm)
+      </Button>
+      {!c.tienePlantilla && <span style={suave}>{sinPlantilla}</span>}
+    </div>}
 
     {c.secciones.map(s => <section key={s.idSeccion} className="flex flex-col gap-2 rounded-lg border p-4" style={tarjeta}>
       <h3 className="font-bold">{s.hoja} · {s.nombre}</h3>
