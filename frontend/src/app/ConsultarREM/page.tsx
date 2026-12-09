@@ -208,7 +208,7 @@ function AgregarSeccion({
   onAgregar,
 }: {
   secciones: SeccionOption[];
-  excluidas: Set<number>;
+  excluidas: Set<string>;
   cargando: boolean;
   onAgregar: (id: number) => void;
 }) {
@@ -216,7 +216,7 @@ function AgregarSeccion({
   const texto = busqueda.trim().toLocaleLowerCase();
   const coincidencias = texto
     ? secciones
-      .filter((seccion) => !excluidas.has(seccion.id)
+      .filter((seccion) => !excluidas.has(`${seccion.hojaId}|${seccion.codigo}`)
         && `${seccion.hojaCodigo} ${seccion.hoja} ${seccion.nombre} ${seccion.codigo}`
           .toLocaleLowerCase().includes(texto))
       .slice(0, 30)
@@ -485,7 +485,7 @@ export default function ConsultarREMPage() {
         tablas: [
           ...actual.tablas,
           ...data.tablas.filter((tabla) =>
-            !actual.tablas.some((t) => t.seccionId === tabla.seccionId)),
+            !actual.tablas.some((t) => t.hojaId === tabla.hojaId && t.codigo === tabla.codigo)),
         ],
       });
     } catch (reason) {
@@ -712,7 +712,7 @@ export default function ConsultarREMPage() {
 
           <AgregarSeccion
             secciones={secciones}
-            excluidas={new Set(resultado.tablas.map((tabla) => tabla.seccionId))}
+            excluidas={new Set(resultado.tablas.map((tabla) => `${tabla.hojaId}|${tabla.codigo}`))}
             cargando={agregando}
             onAgregar={agregarSeccion}
           />

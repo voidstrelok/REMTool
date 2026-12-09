@@ -53,6 +53,14 @@ public sealed class ConsultaREMController : ControllerBase
             .ThenBy(s => s.Orden)
             .ToListAsync(cancellationToken);
 
+        // Cada hoja se repite por versión: el desplegable muestra sólo la más reciente.
+        // Consultar mapea la sección elegida a la versión que tenga datos.
+        secciones = secciones
+            .GroupBy(s => s.HojaId)
+            .SelectMany(hoja => hoja.Where(s => s.Version == hoja.First().Version
+                && s.VersionFecha == hoja.First().VersionFecha))
+            .ToList();
+
         var hojas = secciones
             .GroupBy(s => new { s.HojaId, s.Hoja, s.HojaCodigo })
             .Select(group => new HojaOptionDto
@@ -152,8 +160,20 @@ public sealed class ConsultaREMController : ControllerBase
 
         if (hojaId.HasValue)
             seccionesQuery = seccionesQuery.Where(s => s.VersionHoja!.IdHoja == hojaId.Value);
-        if (seccionIds is { Length: > 0 })
-            seccionesQuery = seccionesQuery.Where(s => seccionIds.Contains(s.Id));
+        // Las secciones elegidas pueden ser de otra versión: se buscan sus
+        // equivalentes (misma hoja y código o nombre) en todas las versiones.
+        var elegidas = seccionIds is { Length: > 0 }
+            ? await _db.SeccionRem
+                .AsNoTracking()
+                .Where(s => seccionIds.Contains(s.Id) && s.VersionHoja != null)
+                .Select(s => new { s.VersionHoja!.IdHoja, s.Codigo, s.Nombre })
+                .ToListAsync(cancellationToken)
+            : null;
+        if (elegidas is not null)
+        {
+            var hojaIds = elegidas.Select(s => s.IdHoja).Distinct().ToArray();
+            seccionesQuery = seccionesQuery.Where(s => hojaIds.Contains(s.VersionHoja!.IdHoja));
+        }
 
         var secciones = await seccionesQuery
             .Include(s => s.VersionHoja!)
@@ -215,6 +235,30 @@ public sealed class ConsultaREMController : ControllerBase
                 .ToListAsync(cancellationToken);
 
         var registrosPorPrestacion = ConsolidarRegistros(registros);
+
+        if (elegidas is not null)
+        {
+            secciones = secciones
+                .Where(s => elegidas.Any(e => e.IdHoja == s.VersionHoja!.IdHoja
+                    && (e.Codigo == s.Codigo || (e.Nombre != "" && e.Nombre == s.Nombre))))
+                .ToList();
+        }
+
+        // Una hoja existe en cada VersionRem de la serie: se usa la versión
+        // con datos (o la más reciente) para no duplicar secciones.
+        secciones = secciones
+            .GroupBy(s => s.VersionHoja!.IdHoja)
+            .SelectMany(hoja =>
+            {
+                var versiones = hoja
+                    .Where(s => s.Prestacions.Any(p => registrosPorPrestacion.ContainsKey(p.Id)))
+                    .Select(s => s.VersionHoja!.IdVersion)
+                    .ToHashSet();
+                if (versiones.Count == 0)
+                    versiones.Add(hoja.First().VersionHoja!.IdVersion); // ordenado por fecha desc
+                return hoja.Where(s => versiones.Contains(s.VersionHoja!.IdVersion));
+            })
+            .ToList();
 
         var tablas = secciones
             .Select(seccion => ConstruirTabla(seccion, registrosPorPrestacion, reportesSeleccionados.Count > 0))
