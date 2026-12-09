@@ -1,7 +1,7 @@
 // Totales y diferencias de una corrección.
 // Ejecutar: node --experimental-strip-types scripts/correccion.check.ts
 import assert from "node:assert/strict";
-import { actualesIniciales, desplazar, diferencias, leerNumero, leerPegado, recalcularTotales } from "../src/lib/correccion.ts";
+import { actualesIniciales, desplazar, diferencias, filtrarSecciones, leerNumero, leerPegado, recalcularTotales } from "../src/lib/correccion.ts";
 import type { SeccionCorreccion } from "../src/lib/correccion.ts";
 
 const s = {
@@ -33,5 +33,11 @@ assert.equal(leerNumero(" 1.234 "), 1234);
 assert.equal(leerNumero(""), "");
 assert.equal(leerNumero("-3"), null);
 assert.equal(leerNumero("1,5"), null);
+
+// Búsqueda de secciones.
+const secs = [{ hoja: "A01", nombre: "Sección B: Controles" }, { hoja: "A03", nombre: "Sección A: Aplicación" }];
+assert.deepEqual(filtrarSecciones(secs, "a01 seccion b").map(x => x.hoja), ["A01"]);
+assert.deepEqual(filtrarSecciones(secs, "APLICACIÓN").map(x => x.hoja), ["A03"]);
+assert.equal(filtrarSecciones(secs, "  ").length, 2);
 
 console.log("correccion.check OK");

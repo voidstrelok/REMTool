@@ -12,6 +12,7 @@ import FonasaPanel from "./components/FonasaPanel";
 import EstablecimientosPanel from "./components/EstablecimientosPanel";
 import EstablecimientoSeriesPanel from "./components/EstablecimientoSeriesPanel";
 import UsuariosInternosPanel from "./components/UsuariosInternosPanel";
+import CompareRemPanel from "./components/CompareRemPanel";
 import { useProgress } from "./components/Progress";
 
 type SummaryPoint = { id: number; nombre: string; categoria: string; expresion: string; idSerieRem: number; serie: string };
@@ -59,7 +60,7 @@ export default function Home() {
     if (!error) await refresh();
     setBusy(false);
   };
-  const nav = [["operations", "Operaciones"], ["indicators", "Indicadores"], ["manualResults", "Carga manual"], ["percapita", "Per cápita SSC"], ["fonasa", "Inscritos Fonasa"], ["structure", "Estructura de versiones"], ["rules", "Reglas"], ["points", "Puntos de resumen"], ["convenios", "Convenios"], ["remReports", "Informes REM"], ["filters", "Filtros por establecimiento"], ["information", "Informativos"], ["reports", "Registros"], ["consolidations", "Consolidados"], ["usuariosInternos", "Usuarios internos"], ["establecimientos", "Establecimientos"], ["establecimientoSeries", "Series por establecimiento"]];
+  const nav = [["operations", "Operaciones"], ["indicators", "Indicadores"], ["manualResults", "Carga manual"], ["percapita", "Per cápita SSC"], ["fonasa", "Inscritos Fonasa"], ["structure", "Estructura de versiones"], ["rules", "Reglas"], ["points", "Puntos de resumen"], ["convenios", "Convenios"], ["remReports", "Informes REM"], ["filters", "Filtros por establecimiento"], ["information", "Informativos"], ["reports", "Registros"], ["consolidations", "Consolidados"], ["compareRem", "Comparar REM"], ["usuariosInternos", "Usuarios internos"], ["establecimientos", "Establecimientos"], ["establecimientoSeries", "Series por establecimiento"]];
   return <main>
     <header className="appHeader"><div className="brand"><span className="brandMark">R</span><div><p className="eyebrow">ADMINISTRACIÓN LOCAL · 127.0.0.1</p><h1>REM Tool</h1><p>Configuración y operaciones resguardadas en este equipo.</p></div></div><p className="status" aria-live="polite"><span />{message}</p></header>
     <nav aria-label="Áreas de administración">{nav.map(([key, label]) => <Button key={key} className={area === key ? "active" : ""} onClick={() => setArea(key)}>{label}</Button>)}</nav>
@@ -80,6 +81,7 @@ export default function Home() {
     {area === "reports" && <ReportsPanel items={reports} setItems={setReports} busy={busy} run={run} />}
     {area === "operations" && <OperationsPanel busy={busy} run={run} />}
     {area === "consolidations" && <ConsolidationsPanel busy={busy} run={run} />}
+    {area === "compareRem" && <CompareRemPanel busy={busy} run={run} />}
     {progress.view}
   </main>;
 }

@@ -136,6 +136,19 @@ public sealed class CorreccionController(RemToolDataContext db) : ControllerBase
         return NoContent();
     }
 
+    /// <summary>Guarda el motivo como borrador, antes de enviar.</summary>
+    [HttpPut("mias/{id:int}/motivo"), Authorize(Policy = "Sector")]
+    public async Task<IActionResult> GuardarMotivo(int id, MotivoRequest req, CancellationToken ct)
+    {
+        var c = await MiaAsync(id, ct);
+        if (c is null) return NoEncontrada();
+        if (!Editable(c.Estado)) return NoEditable(c.Estado);
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE "REMTool".correccion_rem SET motivo = {EntregaController.Recortar(req.Motivo)} WHERE id = {id} AND estado IN ('preparacion', 'devuelta')
+            """, ct);
+        return NoContent();
+    }
+
     [HttpPost("mias/{id:int}/enviar"), Authorize(Policy = "Sector")]
     public async Task<IActionResult> Enviar(int id, MotivoRequest req, CancellationToken ct)
     {

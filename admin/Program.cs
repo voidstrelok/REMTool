@@ -89,6 +89,13 @@ api.MapPost("/publish", async (bool? structure, int? year, bool? registros, bool
         config["Production:BaseUrl"] ?? string.Empty, config["Production:IngestApiKey"] ?? string.Empty, ct)));
 api.MapPost("/rem/integrity", async (HttpRequest request, RemIntegrityService service, LocalPathPolicy paths, CancellationToken ct) =>
     await ConArchivosRem(await request.ReadFormAsync(ct), paths, async saved => Results.Ok(await service.CheckAsync(saved, ct)), ct));
+// Diferencias celda a celda entre dos .xlsm: "files" = [A (antes), B (después)].
+api.MapPost("/rem/compare", async (HttpRequest request, LocalPathPolicy paths, CancellationToken ct) =>
+    await ConArchivosRem(await request.ReadFormAsync(ct), paths, saved =>
+    {
+        if (saved.Count != 2) throw new ArgumentException("Adjunta exactamente dos archivos REM.");
+        return Task.FromResult(Results.Ok(CompararRem(saved[0], saved[1])));
+    }, ct));
 
 api.MapGet("/informativos", async (InformativoService service, CancellationToken ct) => Results.Ok(await service.ListAsync(ct)));
 api.MapPost("/informativos", async (InformativoCommand request, InformativoService service, CancellationToken ct) =>
@@ -150,6 +157,42 @@ static async Task<IResult> ConArchivosRem(IFormCollection form, LocalPathPolicy 
         return await accion(saved);
     }
     finally { foreach (var path in saved) Directory.Delete(Path.GetDirectoryName(path)!, true); }
+}
+
+// Fórmula si la hay (cambia la plantilla), si no el valor (cambia el dato). Los valores calculados de fórmulas iguales no se comparan: son consecuencia.
+static object CompararRem(string pathA, string pathB)
+{
+    const int max = 5000; // ponytail: tope para no colgar el navegador; filtrar por hoja si hace falta ver más
+    using var a = new ExcelPackage(new FileInfo(pathA));
+    using var b = new ExcelPackage(new FileInfo(pathB));
+    static Dictionary<string, string> Celdas(ExcelWorksheet ws)
+    {
+        var d = new Dictionary<string, string>();
+        foreach (var c in ws.Cells)
+        {
+            var t = string.IsNullOrEmpty(c.Formula) ? Convert.ToString(c.Value, System.Globalization.CultureInfo.InvariantCulture) ?? "" : "=" + c.Formula;
+            if (t.Trim().Length > 0) d[c.Address] = t;
+        }
+        return d;
+    }
+    var nombresB = b.Workbook.Worksheets.Select(w => w.Name).ToList();
+    var hojas = a.Workbook.Worksheets.Select(w => w.Name).Union(nombresB, StringComparer.OrdinalIgnoreCase).ToList();
+    var cambios = new List<object>(); var total = 0;
+    var resumen = hojas.Select(hoja =>
+    {
+        var wa = a.Workbook.Worksheets[hoja]; var wb = b.Workbook.Worksheets[hoja];
+        if (wa is null || wb is null) return new { hoja, estado = wa is null ? "solo en B" : "solo en A", cambios = 0 };
+        var ca = Celdas(wa); var cb = Celdas(wb); var n = 0;
+        foreach (var celda in ca.Keys.Union(cb.Keys).OrderBy(k => new ExcelAddress(k).Start.Row).ThenBy(k => new ExcelAddress(k).Start.Column))
+        {
+            ca.TryGetValue(celda, out var va); cb.TryGetValue(celda, out var vb);
+            if (va == vb) continue;
+            n++; total++;
+            if (cambios.Count < max) cambios.Add(new { hoja, celda, antes = va, despues = vb });
+        }
+        return new { hoja, estado = n == 0 ? "igual" : "con cambios", cambios = n };
+    }).ToList();
+    return new { total, truncado = total > max, hojas = resumen, cambios };
 }
 
 public sealed record ExpressionRequest(string? Expression);

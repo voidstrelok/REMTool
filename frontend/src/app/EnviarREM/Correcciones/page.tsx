@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, FilePen, Loader2, Send, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, FilePen, Loader2, Plus, Search, Send, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ESTADOS, MESES, fechaHora, periodoAnterior, plural } from "@/lib/entrega";
-import { totalCambios, type Correccion, type OpcionEstablecimiento, type ResumenCorreccion, type SeccionCorreccion } from "@/lib/correccion";
+import { filtrarSecciones, totalCambios, type Correccion, type OpcionEstablecimiento, type ResumenCorreccion, type SeccionCorreccion } from "@/lib/correccion";
 import Breadcrumbs from "../../components/Breadcrumbs";
 import { Historial, suave, tarjeta } from "../../components/EntregaPlanillas";
 import TablaCorreccion from "../../components/TablaCorreccion";
@@ -124,7 +124,6 @@ function Lista({ lista, onAbrir }: { lista: ResumenCorreccion[] | null; onAbrir:
 function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver: () => void; onError: (t: string) => void }) {
   const [c, setC] = useState(inicial);
   const [motivo, setMotivo] = useState(inicial.motivo ?? "");
-  const [elegida, setElegida] = useState("");
   const [guardando, setGuardando] = useState(0);
   const [ocupado, setOcupado] = useState(false);
   // Los guardados van en orden; enviar espera a que terminen.
@@ -144,8 +143,20 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
     return p;
   };
 
+  // El motivo se guarda como borrador al salir del campo, en la misma cola que las celdas.
+  const motivoGuardado = useRef(inicial.motivo ?? "");
+  const guardarMotivo = () => {
+    if (motivo === motivoGuardado.current) return;
+    const texto = motivo;
+    const p = cola.current.then(() => internoFetch(`${base}/motivo`, json("PUT", { motivo: texto })))
+      .then(() => { motivoGuardado.current = texto; })
+      .catch(e => onError(`No se guardó el motivo. ${mensaje(e)}`));
+    cola.current = p;
+  };
+  const salir = async () => { setOcupado(true); await cola.current; onVolver(); };
+
   const agregar = async (id: number) => {
-    setElegida(""); setOcupado(true); onError("");
+    setOcupado(true); onError("");
     try {
       const s = await internoFetch<SeccionCorreccion>(`${base}/secciones/${id}`, json("PUT", {}));
       const orden = c.disponibles.map(d => d.id);
@@ -182,12 +193,11 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
 
   const cambios = totalCambios(c);
   const agregadas = new Set(c.secciones.map(s => s.idSeccion));
-  const hojas = [...new Set(c.disponibles.map(d => d.hoja))];
   const devolucion = c.eventos.filter(e => e.accion === "correccion_devuelta").at(-1);
   const listo = cambios > 0 && motivo.trim().length > 0 && guardando === 0 && !ocupado;
 
   return <>
-    <div><Button variant="outline" onClick={onVolver}><ArrowLeft aria-hidden />Mis correcciones</Button></div>
+    <div><Button variant="outline" onClick={() => void salir()}><ArrowLeft aria-hidden />Mis correcciones</Button></div>
 
     <section className="rounded-xl border p-5 text-sm" style={tarjeta}>
       <div className="flex flex-wrap items-center gap-3">
@@ -201,17 +211,9 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
       {!editable && c.motivo && <p className="mt-3 whitespace-pre-wrap"><strong>Motivo:</strong> {c.motivo}</p>}
     </section>
 
-    {editable && <section className="flex flex-wrap items-end gap-3 rounded-xl border p-5 text-sm" style={tarjeta}>
-      <label className="flex min-w-72 flex-1 flex-col gap-1 font-semibold">Agregar una sección a corregir
-        <select value={elegida} disabled={ocupado} onChange={e => { setElegida(e.target.value); if (e.target.value) void agregar(Number(e.target.value)); }} className={selectClass} style={inputStyle}>
-          <option value="">Elija hoja y sección…</option>
-          {hojas.map(h => <optgroup key={h} label={h}>
-            {c.disponibles.filter(d => d.hoja === h && !agregadas.has(d.id)).map(d => <option key={d.id} value={d.id}>{d.nombre}</option>)}
-          </optgroup>)}
-        </select>
-      </label>
-      {ocupado && <Loader2 className="mb-2 animate-spin" aria-hidden />}
-      <p className="basis-full" style={suave}>Cada sección se carga con la información actual. Escriba en las celdas con borde (si sale sin escribir, conserva su valor; Esc deshace) o pegue un rango copiado de Excel desde su primera celda. Los totales se recalculan y el cambio se guarda al salir de la celda.</p>
+    {editable && <section className="flex flex-col gap-3 rounded-xl border p-5 text-sm" style={tarjeta}>
+      <BuscadorSecciones disponibles={c.disponibles} agregadas={agregadas} ocupado={ocupado} onAgregar={id => void agregar(id)} />
+      <p style={suave}>Cada sección se carga con la información actual. Escriba en las celdas con borde (si sale sin escribir, conserva su valor; Esc deshace) o pegue un rango copiado de Excel desde su primera celda. Los totales se recalculan y el cambio se guarda al salir de la celda.</p>
     </section>}
 
     {c.secciones.length === 0 && <p className="text-sm" style={suave}>{editable ? "Aún no agrega secciones." : "Sin secciones."}</p>}
@@ -228,7 +230,7 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
 
     {editable && <section className="sticky bottom-0 z-10 flex flex-col gap-3 rounded-xl border p-4 text-sm shadow-lg" style={tarjeta}>
       <label className="flex flex-col gap-1 font-semibold">Motivo de la corrección (obligatorio)
-        <textarea value={motivo} maxLength={2000} rows={2} placeholder="Qué se corrige y por qué, como lo explicaría en el correo." onChange={e => setMotivo(e.target.value)} className="rounded-md border px-3 py-2 font-normal" style={inputStyle} />
+        <textarea value={motivo} maxLength={2000} rows={2} placeholder="Qué se corrige y por qué, como lo explicaría en el correo." onChange={e => setMotivo(e.target.value)} onBlur={guardarMotivo} className="rounded-md border px-3 py-2 font-normal" style={inputStyle} />
       </label>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="flex items-center gap-1" style={suave} aria-live="polite">{guardando > 0 ? <><Loader2 size={13} className="animate-spin" aria-hidden />Guardando…</> : cambios ? `${plural(cambios, "celda corregida", "celdas corregidas")}. Los cambios quedan guardados; puede seguir después.` : "Modifique al menos una celda."}</p>
@@ -241,4 +243,54 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
 
     {c.eventos.length > 0 && <div className="rounded-xl border p-5 text-sm" style={tarjeta}><Historial eventos={c.eventos} /></div>}
   </>;
+}
+
+/** Búsqueda por hoja y nombre (sin tildes, todas las palabras), filtro por hoja y lista agrupada. Enter agrega la primera. */
+function BuscadorSecciones({ disponibles, agregadas, ocupado, onAgregar }: {
+  disponibles: Correccion["disponibles"]; agregadas: Set<number>; ocupado: boolean; onAgregar: (id: number) => void;
+}) {
+  const [texto, setTexto] = useState("");
+  const [hoja, setHoja] = useState(-1);
+  const hojas = [...new Set(disponibles.map(d => d.hoja))];
+  const visibles = filtrarSecciones(disponibles.filter(d => hoja < 0 || d.hoja === hojas[hoja]), texto);
+  const pendientes = visibles.filter(d => !agregadas.has(d.id));
+  const ir = (id: number) => document.getElementById(`seccion-${id}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+
+  return <div className="flex flex-col gap-2">
+    <div className="flex flex-wrap items-end gap-3">
+      <label className="flex min-w-72 flex-1 flex-col gap-1 font-semibold">Buscar sección a corregir
+        <span className="relative">
+          <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" style={suave} aria-hidden />
+          <input type="search" value={texto} autoComplete="off" placeholder="Hoja o nombre, p. ej. «A01 sección B»" onChange={e => setTexto(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter" && pendientes[0] && !ocupado) { e.preventDefault(); onAgregar(pendientes[0].id); } }}
+            className="w-full rounded-md border py-2 pl-9 pr-3 font-normal" style={inputStyle} />
+        </span>
+      </label>
+      <label className="flex flex-col gap-1 font-semibold">Hoja
+        <select value={hoja} onChange={e => setHoja(Number(e.target.value))} className={selectClass} style={inputStyle}>
+          <option value={-1}>Todas</option>
+          {hojas.map((h, i) => <option key={h} value={i}>{h}</option>)}
+        </select>
+      </label>
+      {ocupado && <Loader2 className="mb-2 animate-spin" aria-hidden />}
+    </div>
+    <p style={suave} aria-live="polite">{plural(pendientes.length, "sección disponible", "secciones disponibles")}{pendientes.length > 0 && texto.trim() ? ` · Enter agrega «${pendientes[0].nombre}»` : ""}</p>
+    <ul className="max-h-72 overflow-y-auto rounded-md border" style={{ borderColor: "var(--border)" }}>
+      {visibles.length === 0 && <li className="px-3 py-2" style={suave}>Ninguna sección coincide.</li>}
+      {hojas.filter(h => visibles.some(d => d.hoja === h)).map(h => <li key={h}>
+        <p className="sticky top-0 px-3 py-1 text-xs font-bold uppercase" style={{ ...tarjeta, ...suave }}>{h}</p>
+        <ul>{visibles.filter(d => d.hoja === h).map(d => {
+          const ya = agregadas.has(d.id);
+          return <li key={d.id}>
+            <button type="button" disabled={ocupado} onClick={() => ya ? ir(d.id) : onAgregar(d.id)}
+              className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-black/5 disabled:opacity-60 dark:hover:bg-white/10">
+              <span>{d.nombre}</span>
+              {ya ? <span className="flex shrink-0 items-center gap-1 text-xs" style={suave}><Check size={14} aria-hidden />Agregada · ver</span>
+                : <span className="flex shrink-0 items-center gap-1 text-xs font-semibold"><Plus size={14} aria-hidden />Agregar</span>}
+            </button>
+          </li>;
+        })}</ul>
+      </li>)}
+    </ul>
+  </div>;
 }

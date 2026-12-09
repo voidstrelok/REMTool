@@ -82,4 +82,12 @@ export function leerNumero(texto: string): number | "" | null {
   return t === "" ? "" : /^\d+$/.test(t) ? Number(t) : null;
 }
 
-export const totalCambios =(c: Correccion) => c.secciones.reduce((n, s) => n + Object.keys(s.cambios).length, 0);
+const normalizar = (t: string) => t.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
+/** Secciones cuya hoja + nombre contienen todas las palabras buscadas (sin tildes ni mayúsculas). */
+export function filtrarSecciones<T extends { hoja: string; nombre: string }>(secciones: T[], texto: string): T[] {
+  const palabras = normalizar(texto).split(/\s+/).filter(Boolean);
+  return secciones.filter(s => { const t = normalizar(`${s.hoja} ${s.nombre}`); return palabras.every(p => t.includes(p)); });
+}
+
+export const totalCambios = (c: Correccion) => c.secciones.reduce((n, s) => n + Object.keys(s.cambios).length, 0);
