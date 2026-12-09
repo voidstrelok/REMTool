@@ -12,6 +12,7 @@ import FonasaPanel from "./components/FonasaPanel";
 import EstablecimientosPanel from "./components/EstablecimientosPanel";
 import EstablecimientoSeriesPanel from "./components/EstablecimientoSeriesPanel";
 import UsuariosInternosPanel from "./components/UsuariosInternosPanel";
+import { useProgress } from "./components/Progress";
 
 type SummaryPoint = { id: number; nombre: string; categoria: string; expresion: string; idSerieRem: number; serie: string };
 type InformeRem = { id: number; nombre: string; idSerieRem: number; serie: string; seccionIds: number[] };
@@ -50,11 +51,13 @@ export default function Home() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "No se pudo cargar la configuración."); }
   };
   useEffect(() => { void refresh(); }, []);
+  const progress = useProgress();
   const run = async (action: () => Promise<void>, success: string) => {
     setBusy(true); setMessage("Procesando solicitud...");
-    try { await action(); setMessage(success); await refresh(); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "No se pudo completar la operación."); }
-    finally { setBusy(false); }
+    const { text, error } = await progress.track(async () => { await action(); return success; });
+    setMessage(text);
+    if (!error) await refresh();
+    setBusy(false);
   };
   const nav = [["operations", "Operaciones"], ["indicators", "Indicadores"], ["manualResults", "Carga manual"], ["percapita", "Per cápita SSC"], ["fonasa", "Inscritos Fonasa"], ["structure", "Estructura de versiones"], ["rules", "Reglas"], ["points", "Puntos de resumen"], ["convenios", "Convenios"], ["remReports", "Informes REM"], ["filters", "Filtros por establecimiento"], ["information", "Informativos"], ["reports", "Registros"], ["consolidations", "Consolidados"], ["usuariosInternos", "Usuarios internos"], ["establecimientos", "Establecimientos"], ["establecimientoSeries", "Series por establecimiento"]];
   return <main>
@@ -77,6 +80,7 @@ export default function Home() {
     {area === "reports" && <ReportsPanel items={reports} setItems={setReports} busy={busy} run={run} />}
     {area === "operations" && <OperationsPanel busy={busy} run={run} />}
     {area === "consolidations" && <ConsolidationsPanel busy={busy} run={run} />}
+    {progress.view}
   </main>;
 }
 

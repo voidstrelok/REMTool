@@ -91,3 +91,15 @@ button.x { width: 1.9rem; height: 1.9rem; flex: 0 0 auto; padding: 0; color: #9b
 .matrix th, .matrix td { padding: .5rem .7rem; border-bottom: 1px solid #e3eaf1; text-align: center; font-weight: 500; } .matrix tr > th:first-child { text-align: left; }
 .matrix thead th { color: #1e3b56; font-weight: 700; } .matrix thead small { display: block; color: #7b8798; font-weight: 500; } .matrix .link { font-size: .76rem; }
 .matrix th.group { color: #145f7d; background: #eef7f9; font-weight: 700; } .matrix input { width: 1.1rem; height: 1.1rem; accent-color: #168795; }
+
+/* ---- Modal de progreso ---- */
+.progressDialog { width: min(760px, 92vw); padding: 1.3rem; border: 0; border-radius: 14px; box-shadow: 0 18px 48px #0b2a3f40; }
+.progressDialog::backdrop { background: #0b2a3f73; }
+.progressHead { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.progressHead h2 { margin: 0; } .progressHead span { color: #5b7186; font-variant-numeric: tabular-nums; }
+.progressDialog progress { width: 100%; margin: .8rem 0 0; }
+.progressLog { height: 340px; overflow: auto; margin: .9rem 0; padding: .7rem .9rem; list-style: none; border-radius: 10px; color: #d8e6f0; background: #0f2233; font: .82rem/1.5 ui-monospace, Consolas, monospace; }
+.progressLog time { margin-right: .7rem; color: #7f98ad; }
+.progressLog .Warning { color: #f5c96b; } .progressLog .Error, .progressLog .Critical { color: #ff8f9c; }
+.progressOk, .progressError { margin: 0 0 .9rem; padding: .6rem .8rem; border-radius: 9px; white-space: pre-wrap; }
+.progressOk { color: #145c3a; background: #e3f6ec; } .progressError { color: #8d2231; background: #fde8eb; }

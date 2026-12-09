@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using RemTool.Shared;
 using RemTool.Shared.Ingest;
 
@@ -13,7 +14,7 @@ public sealed record PublishOptions(bool Structure = false, int? Year = null, bo
 /// Todo se procesa en local; esto sube a producción un batch que prod reemplaza tal cual (sin cálculos ni cargas pesadas allá).
 /// La configuración del panel va siempre; estructura REM y datos por año sólo cuando se piden.
 /// </summary>
-public sealed class ProductionPublisher(IDbContextFactory<RemToolDataContext> factory)
+public sealed class ProductionPublisher(IDbContextFactory<RemToolDataContext> factory, ILogger<ProductionPublisher> log)
 {
     public async Task<JsonElement> PublishAsync(PublishOptions options, string baseUrl, string apiKey, CancellationToken ct)
     {
@@ -32,11 +33,17 @@ public sealed class ProductionPublisher(IDbContextFactory<RemToolDataContext> fa
         await using (var db = await factory.CreateDbContextAsync(ct))
         {
             db.Database.SetCommandTimeout(300);
-            foreach (var table in full) parts.Add(Entry(table, await JsonAsync(db, table, "TRUE", year, ct)));
-            foreach (var slice in slices) parts.Add(Entry(slice.Table, await JsonAsync(db, slice.Table, slice.Filter, year, ct)));
+            var tables = full.Select(t => (Table: t, Filter: "TRUE")).Concat(slices.Select(s => (s.Table, s.Filter))).ToList();
+            foreach (var (table, filter, i) in tables.Select((t, i) => (t.Table, t.Filter, i + 1)))
+            {
+                var json = await JsonAsync(db, table, filter, year, ct);
+                log.LogInformation("Tabla {I}/{N} {Table}: {Kb:N0} KB", i, tables.Count, table, json.Length / 1024);
+                parts.Add(Entry(table, json));
+            }
         }
         var body = $"{{\"year\":{(slices.Count > 0 ? year.ToString() : "null")},\"tables\":{{{string.Join(',', parts)}}}}}";
 
+        log.LogInformation("Enviando {Mb:0.0} MB a {Url}…", Encoding.UTF8.GetByteCount(body) / 1_048_576.0, baseUrl);
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
         using var request = new HttpRequestMessage(HttpMethod.Post, baseUrl.TrimEnd('/') + "/api/ingest/batch")
         {
@@ -45,6 +52,7 @@ public sealed class ProductionPublisher(IDbContextFactory<RemToolDataContext> fa
         request.Headers.Add("X-Ingest-Key", apiKey);
         using var response = await http.SendAsync(request, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
+        log.LogInformation("Producción respondió HTTP {Status}", (int)response.StatusCode);
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException($"Producción rechazó el batch ({(int)response.StatusCode}): {text}");
         return JsonSerializer.Deserialize<JsonElement>(text);

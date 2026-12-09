@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
 using OfficeOpenXml;
@@ -11,18 +12,21 @@ public sealed record RemImportFileResult(string FileName, bool Imported, string 
 public sealed record RemImportResult(IReadOnlyList<RemImportFileResult> Files);
 
 /// <summary>Imports uploaded REM workbooks without dialogs, console output, or hard-coded folders.</summary>
-public sealed class RemImportService(IDbContextFactory<RemToolDataContext> factory)
+public sealed class RemImportService(IDbContextFactory<RemToolDataContext> factory, ILogger<RemImportService> log)
 {
     public async Task<RemImportResult> ImportAsync(IEnumerable<string> paths, string series, int year, CancellationToken ct)
     {
         if (year is < 2000 or > 2100) throw new ArgumentOutOfRangeException(nameof(year), "El año no es válido.");
         var normalizedSeries = series.Trim().ToUpperInvariant();
         var results = new List<RemImportFileResult>();
-        foreach (var path in paths)
+        var list = paths.ToList();
+        foreach (var (path, i) in list.Select((p, i) => (p, i + 1)))
         {
             ct.ThrowIfCancellationRequested();
+            log.LogInformation("Archivo {I}/{N}: {File}", i, list.Count, Path.GetFileName(path));
             try { results.Add(await ImportOneAsync(path, normalizedSeries, year, ct)); }
             catch (Exception ex) { results.Add(new(Path.GetFileName(path), false, ex.Message, 0)); }
+            log.LogInformation("  {Message} ({Records} registros)", results[^1].Message, results[^1].Records);
         }
         return new(results);
     }

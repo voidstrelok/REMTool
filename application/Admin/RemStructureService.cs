@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using OfficeOpenXml;
 using RemTool.Shared;
 using RemTools;
@@ -27,10 +28,11 @@ public sealed record StructureLoadResult(string Version, string Serie, bool Reem
     int Prestaciones, int RegistrosEliminados, int ReportesEliminados, IReadOnlyList<string> Avisos);
 
 /// <summary>Extrae la estructura de una versión REM (planilla base + diccionario + parámetros) y la carga en la BDD local.</summary>
-public sealed class RemStructureService(IDbContextFactory<RemToolDataContext> factory)
+public sealed class RemStructureService(IDbContextFactory<RemToolDataContext> factory, ILogger<RemStructureService> log)
 {
     public async Task<StructurePreview> PreviewAsync(StructureFiles files, int year, int month, CancellationToken ct)
     {
+        log.LogInformation("Extrayendo estructura de las planillas…");
         var (estructura, formato, parametros) = Extraer(files, year, month);
         await using var db = await factory.CreateDbContextAsync(ct);
         var serie = await SerieAsync(db, estructura.Serie, ct);
@@ -56,7 +58,9 @@ public sealed class RemStructureService(IDbContextFactory<RemToolDataContext> fa
     /// <param name="expectedRecords">Registros que el operador aceptó perder; si ya no coinciden, no se toca nada.</param>
     public async Task<StructureLoadResult> LoadAsync(StructureFiles files, int year, int month, int expectedRecords, CancellationToken ct)
     {
+        log.LogInformation("Extrayendo estructura de las planillas…");
         var (estructura, _, _) = Extraer(files, year, month);
+        log.LogInformation("Versión {Version} (serie {Serie}): {Secciones} secciones", estructura.Version, estructura.Serie, estructura.Sections.Count);
         await using var db = await factory.CreateDbContextAsync(ct);
         db.Database.SetCommandTimeout(TimeSpan.FromMinutes(10)); // reemplazar una versión puede mover muchos registros
         var serie = await SerieAsync(db, estructura.Serie, ct);
@@ -85,6 +89,7 @@ public sealed class RemStructureService(IDbContextFactory<RemToolDataContext> fa
                 .Select(s => new { s.Id, s.Codigo }).ToDictionaryAsync(s => s.Id, s => s.Codigo, ct);
 
             var reportes = await registros.Select(r => r.id_reporte).Distinct().ToListAsync(ct);
+            log.LogInformation("Eliminando {Cantidad:N0} registros de la versión anterior…", cantidad);
             registrosEliminados = await registros.ExecuteDeleteAsync(ct);
             // Sólo los reportes que quedaron sin registros de ninguna versión.
             reportesEliminados = await db.Reporte.Where(r => reportes.Contains(r.Id) && !db.Registro.Any(x => x.id_reporte == r.Id)).ExecuteDeleteAsync(ct);
@@ -109,8 +114,9 @@ public sealed class RemStructureService(IDbContextFactory<RemToolDataContext> fa
 
         var idPorCodigo = new Dictionary<string, long>();
         int secciones = 0, prestaciones = 0;
-        foreach (var grupo in grupos)
+        foreach (var (grupo, i) in grupos.Select((g, i) => (g, i + 1)))
         {
+            log.LogInformation("Hoja {I}/{N}: {Hoja}", i, grupos.Count, grupo.First().Hoja);
             var versionHoja = Construir(version.Id, hojas[grupo.Key].Id, grupo.OrderBy(s => s.Orden).ToList());
             db.VersionHojaRem.Add(versionHoja);
             await db.SaveChangesAsync(ct);
@@ -120,6 +126,7 @@ public sealed class RemStructureService(IDbContextFactory<RemToolDataContext> fa
             db.ChangeTracker.Clear(); // por hoja: rastrear la serie A completa ocupa más de 1 GB
         }
 
+        log.LogInformation("Reasignando informes REM y confirmando…");
         var avisos = await RemapearInformesAsync(db, codigoPorSeccion, idPorCodigo, ct);
         await transaction.CommitAsync(ct);
         return new(estructura.Version, estructura.Serie, reemplaza, grupos.Count, secciones, prestaciones, registrosEliminados, reportesEliminados, avisos);

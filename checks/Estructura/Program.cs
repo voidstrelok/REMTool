@@ -11,7 +11,7 @@ if (new NpgsqlConnectionStringBuilder(conexion).Database?.EndsWith("_check") != 
 ExcelPackage.License.SetNonCommercialOrganization("DESAM Monte Patria");
 
 var fabrica = new Fabrica(new DbContextOptionsBuilder<RemToolDataContext>().UseNpgsql(conexion).Options);
-var servicio = new RemStructureService(fabrica);
+var servicio = new RemStructureService(fabrica, Microsoft.Extensions.Logging.Abstractions.NullLogger<RemStructureService>.Instance);
 var carpeta = Directory.CreateTempSubdirectory("estructura_check").FullName;
 var version = $"Versión check {Guid.NewGuid():N}";
 try
@@ -104,7 +104,7 @@ try
         p.SaveAs(new FileInfo(ruta));
         return ruta;
     }
-    async Task<RemImportFileResult> Importar(int? valor) => (await new RemImportService(fabrica).ImportAsync([Rem(valor)], "A", 2099, default)).Files.Single();
+    async Task<RemImportFileResult> Importar(int? valor) => (await new RemImportService(fabrica, Microsoft.Extensions.Logging.Abstractions.NullLogger<RemImportService>.Instance).ImportAsync([Rem(valor)], "A", 2099, default)).Files.Single();
     var importado = await Importar(7);
     Check(importado is { Imported: true, Records: 1 }, "importa: " + importado.Message);
     var vacio = await Importar(null);

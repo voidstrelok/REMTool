@@ -21,10 +21,11 @@ export default function TablaCorreccion({ seccion: s, editable = false, onGuarda
   const actuales = useRef<Record<string, number>>({});
   const enviado = useRef("");
 
+  // Objeto memoizado: React 19 compara dangerouslySetInnerHTML por referencia y reescribiría la tabla (borrando lo escrito) en cada render.
   const html = useMemo(() => {
     actuales.current = actualesIniciales(s);
     enviado.current = JSON.stringify(diferencias(s, actuales.current));
-    if (typeof window === "undefined") return s.html;
+    if (typeof window === "undefined") return { __html: s.html };
     const doc = new DOMParser().parseFromString(s.html, "text/html");
     const editables = new Set(s.editables);
     const totales = recalcularTotales(s, actuales.current);
@@ -35,7 +36,7 @@ export default function TablaCorreccion({ seccion: s, editable = false, onGuarda
       else if (c in s.valores) td.textContent = s.valores[c];
       if (editable && editables.has(c)) { td.contentEditable = "true"; td.inputMode = "numeric"; }
     });
-    return doc.body.innerHTML;
+    return { __html: doc.body.innerHTML };
     // Editable: no se rearma al guardar (perdería el foco); sólo lectura: se rearma si llegan cambios nuevos.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.html, editable, editable ? null : s.cambios]);
@@ -82,5 +83,5 @@ export default function TablaCorreccion({ seccion: s, editable = false, onGuarda
   };
 
   return <div ref={contenedor} className="consulta-rem-tabla" onInput={alEscribir} onBlur={e => void alSalir(e)} onKeyDown={alTeclear} onPaste={alPegar}
-    dangerouslySetInnerHTML={{ __html: html }} />;
+    dangerouslySetInnerHTML={html} />;
 }

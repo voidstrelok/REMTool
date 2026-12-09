@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using RemTool.Shared;
 using RemTools;
 
@@ -7,7 +8,7 @@ namespace RemTool.Application.Admin;
 
 public sealed record IndicatorCalculationResult(int Indicators, int Results, int LastMonth);
 
-public sealed class IndicatorCalculationService(IDbContextFactory<RemToolDataContext> factory)
+public sealed class IndicatorCalculationService(IDbContextFactory<RemToolDataContext> factory, ILogger<IndicatorCalculationService> log)
 {
     public async Task<IndicatorCalculationResult> CalculateAsync(int year, CancellationToken ct)
     {
@@ -22,11 +23,13 @@ public sealed class IndicatorCalculationService(IDbContextFactory<RemToolDataCon
         var prepared = indicators.Select(x => { var root = ParseFormula(x.Formula); return (Indicator: x, Parts: Split(root)); }).ToList();
         var provider = new RemDataProvider(db);
         foreach (var item in prepared) { var collect = new EvaluationContext { Año = year, Mes = 1, DataProvider = provider }; item.Parts.Numerator.Collect(collect); item.Parts.Denominator.Collect(collect); }
+        log.LogInformation("{N} indicadores; cargando prestaciones, Fonasa y per cápita {Year}…", prepared.Count, year);
         provider.CargarPrestaciones(year, DateTime.Now); provider.CargarFonasa(year); provider.CargarPercapitaSsc(year);
         var maxMonth = year == DateTime.Now.Year ? await db.Reporte.AsNoTracking().Where(x => x.Año == year && x.Registros.Any(r => r.Prestacion.VersionRem.SerieRem.Nombre == "A" || r.Prestacion.VersionRem.SerieRem.Nombre == "BM" || r.Prestacion.VersionRem.SerieRem.Nombre == "D" || r.Prestacion.VersionRem.SerieRem.Nombre == "P")).Select(x => (int?)x.Mes).MaxAsync(ct) ?? 0 : 12;
         var monthly = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "A", "BM", "D" }; var serieP = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "P" }; var count = 0;
-        foreach (var item in prepared)
+        foreach (var (item, i) in prepared.Select((x, i) => (x, i + 1)))
         {
+            log.LogInformation("Indicador {I}/{N}: {Nombre}", i, prepared.Count, item.Indicator.Nombre);
             ct.ThrowIfCancellationRequested(); var batch = new List<ResultadoIndicador>();
             foreach (var establishment in establishments)
             {

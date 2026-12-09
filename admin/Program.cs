@@ -10,7 +10,9 @@ using RemTools.Consolidados;
 var localConfig = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "REMTool", "adminsettings.json");
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddJsonFile(localConfig, optional: true, reloadOnChange: false);
-builder.WebHost.UseUrls("http://127.0.0.1:0");
+// Puerto fijo: con :0 cada reinicio cambiaba de puerto y las pestañas abiertas quedaban en NS_ERROR_CONNECTION_REFUSED.
+// No usar config "Urls": launchSettings la llena con https+http y rompe app.Urls.Single().
+builder.WebHost.UseUrls("http://127.0.0.1:55515");
 // Sólo escucha en este equipo: un año de serie A supera los 30 MB que Kestrel admite por defecto.
 const long maxUpload = 1_000_000_000;
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = maxUpload);
@@ -18,6 +20,9 @@ builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(optio
 builder.Logging.ClearProviders();
 builder.Logging.AddSimpleConsole(options => options.SingleLine = true);
 builder.Logging.SetMinimumLevel(LogLevel.Information);
+var opLog = new OpLog();
+builder.Logging.AddProvider(opLog);
+builder.Services.AddSingleton(opLog);
 builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
@@ -38,6 +43,17 @@ builder.Services.AddSingleton<RemStructureService>();
 ExcelPackage.License.SetNonCommercialOrganization("DESAM Monte Patria");
 
 var app = builder.Build();
+// Inicio/fin de cada operación (no GET) para el modal de progreso; va antes del handler de errores para ver el 400.
+app.Use(async (context, next) =>
+{
+    var request = context.Request;
+    if (HttpMethods.IsGet(request.Method) || !request.Path.StartsWithSegments("/admin-api")) { await next(); return; }
+    var mb = request.ContentLength is > 1_000_000 ? $" ({request.ContentLength / 1_048_576.0:0.0} MB)" : "";
+    app.Logger.LogInformation("Inicio {Method} {Path}{Mb}", request.Method, request.Path, mb);
+    var watch = Stopwatch.StartNew();
+    await next();
+    app.Logger.LogInformation("Fin {Path}: HTTP {Status} en {Seconds:0.0} s", request.Path, context.Response.StatusCode, watch.Elapsed.TotalSeconds);
+});
 app.UseExceptionHandler(errors => errors.Run(async context =>
 {
     var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
@@ -55,6 +71,7 @@ api.MapEstablecimientos();
 api.MapEstablecimientoSeries();
 api.MapRuleVersionTools();
 api.MapRemStructure();
+api.MapGet("/progress", (long? after, OpLog log) => Results.Ok(log.After(after ?? 0)));
 api.MapGet("/status", (LocalPathPolicy paths) => Results.Ok(new { localOnly = true, publicationsDirectory = paths.PublicationsDirectory }));
 
 api.MapPost("/rules/validate", (ExpressionRequest request) => Results.Ok(ReglaExpressionService.Validate(request.Expression ?? string.Empty)));
