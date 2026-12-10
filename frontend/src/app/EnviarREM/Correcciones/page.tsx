@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, FilePen, Loader2, Plus, Search, Send, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ESTADOS, MESES, fechaHora, periodoAnterior, plural } from "@/lib/entrega";
-import { filtrarSecciones, totalCambios, type ComparacionPlanilla, type Correccion, type OpcionEstablecimiento, type ResumenCorreccion, type SeccionCorreccion } from "@/lib/correccion";
+import { filtrarSecciones, totalCambios, valoresCarga, type ComparacionPlanilla, type Correccion, type ModoCarga, type OpcionEstablecimiento, type ResumenCorreccion, type SeccionCorreccion } from "@/lib/correccion";
 import Breadcrumbs from "../../components/Breadcrumbs";
 import { Historial, suave, tarjeta } from "../../components/EntregaPlanillas";
 import TablaCorreccion from "../../components/TablaCorreccion";
@@ -14,6 +14,7 @@ const mensaje = (e: unknown) => e instanceof Error ? e.message : "No se pudo com
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 /** Ref de un <dialog> que se monta abierto. */
 const abrirModal = (d: HTMLDialogElement | null) => { if (d && !d.open) d.showModal(); };
+type Carga = { idSeccion: number; valores: Record<string, number> };
 const selectClass = "rounded-md border px-3 py-2 font-normal";
 
 export default function CorreccionesPage() {
@@ -185,7 +186,7 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
   };
 
   /** Guarda las secciones elegidas una a una; si una falla, las anteriores quedan cargadas. */
-  const cargar = async (elegidas: ComparacionPlanilla["secciones"]) => {
+  const cargar = async (elegidas: Carga[]) => {
     setOcupado(true); onError("");
     await cola.current;
     let hechas = 0;
@@ -254,7 +255,7 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="outline" disabled={ocupado} onClick={() => archivoInput.current?.click()}>{avance ? <Loader2 className="animate-spin" aria-hidden /> : <Upload aria-hidden />}Cargar secciones desde .xlsm</Button>
         <input ref={archivoInput} type="file" accept=".xlsm" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void comparar(f); }} />
-        <span style={suave} aria-live="polite">{avance || "Suba la planilla corregida y elija qué secciones cargar de las que cambiaron."}</span>
+        <span style={suave} aria-live="polite">{avance || "Suba la planilla corregida y elija qué secciones cargar y si reemplazan o se suman a los valores actuales."}</span>
       </div>
       <p style={suave}>Cada sección se carga con la información actual. Escriba en las celdas con borde (si sale sin escribir, conserva su valor; Esc deshace) o pegue un rango copiado de Excel desde su primera celda. Los totales se recalculan y el cambio se guarda al salir de la celda.</p>
     </section>}
@@ -290,37 +291,44 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
   </>;
 }
 
-/** Secciones del archivo que difieren de la información actual, para elegir cuáles cargar. Las vacías parten sin marcar. */
+/** Secciones con datos del archivo: cuáles cargar y si reemplazan o se suman a los valores actuales. Las iguales a lo actual sólo se pueden sumar. */
 function DialogoPlanilla({ comparacion, correccion: c, ocupado, avance, onCargar, onCerrar }: {
   comparacion: ComparacionPlanilla & { archivo: string }; correccion: Correccion; ocupado: boolean; avance: string;
-  onCargar: (secciones: ComparacionPlanilla["secciones"]) => void; onCerrar: () => void;
+  onCargar: (secciones: Carga[]) => void; onCerrar: () => void;
 }) {
-  const [marcadas, setMarcadas] = useState(() => new Set(comparacion.secciones.filter(s => !s.vacia).map(s => s.idSeccion)));
+  const [marcadas, setMarcadas] = useState(() => new Set(comparacion.secciones.map(s => s.idSeccion)));
+  const [modos, setModos] = useState<Record<number, ModoCarga>>({});
   const filas = c.disponibles.flatMap(d => {
     const s = comparacion.secciones.find(x => x.idSeccion === d.id);
-    return s ? [{ ...d, ...s, previos: Object.keys(c.secciones.find(x => x.idSeccion === d.id)?.cambios ?? {}).length }] : [];
+    const modo = modos[d.id] ?? "reemplazar";
+    return s ? [{ ...d, idSeccion: d.id, modo, valores: valoresCarga(s.valores, modo), previos: Object.keys(c.secciones.find(x => x.idSeccion === d.id)?.cambios ?? {}).length }] : [];
   });
-  const elegidas = filas.filter(f => marcadas.has(f.id));
+  const cargables = filas.filter(f => Object.keys(f.valores).length > 0);
+  const elegidas = cargables.filter(f => marcadas.has(f.id));
   const marcar = (id: number, si: boolean) => setMarcadas(prev => { const n = new Set(prev); if (si) n.add(id); else n.delete(id); return n; });
 
   return <dialog ref={abrirModal} onCancel={e => { if (ocupado) e.preventDefault(); }} onClose={onCerrar} aria-labelledby="titulo-planilla"
     className="m-auto w-full max-w-2xl rounded-xl border p-6 text-sm backdrop:bg-black/40" style={{ ...tarjeta, color: "var(--text)" }}>
     <h2 id="titulo-planilla" className="text-lg font-bold">Cargar secciones</h2>
     <p className="mt-1 break-words" style={suave}>{comparacion.archivo}</p>
-    {filas.length === 0 ? <p className="mt-3">El archivo no tiene diferencias con la información actual.</p> : <>
+    {filas.length === 0 ? <p className="mt-3">El archivo no tiene secciones con datos.</p> : <>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <p>{plural(filas.length, "sección difiere", "secciones difieren")} de la información actual.</p>
-        <label className="flex items-center gap-2"><input type="checkbox" disabled={ocupado} checked={elegidas.length === filas.length} onChange={e => setMarcadas(new Set(e.target.checked ? filas.map(f => f.id) : []))} />Todas</label>
+        <p>{plural(filas.length, "sección con datos", "secciones con datos")}. Cada una puede reemplazar los valores originales o sumarse a ellos.</p>
+        <label className="flex items-center gap-2"><input type="checkbox" disabled={ocupado} checked={cargables.length > 0 && elegidas.length === cargables.length} onChange={e => setMarcadas(new Set(e.target.checked ? cargables.map(f => f.id) : []))} />Todas</label>
       </div>
-      <ul className="mt-2 max-h-80 divide-y overflow-y-auto rounded-md border" style={{ borderColor: "var(--border)" }}>{filas.map(f => <li key={f.id}>
-        <label className="flex items-start gap-3 px-3 py-2">
-          <input type="checkbox" className="mt-1" disabled={ocupado} checked={marcadas.has(f.id)} onChange={e => marcar(f.id, e.target.checked)} />
+      <ul className="mt-2 max-h-80 divide-y overflow-y-auto rounded-md border" style={{ borderColor: "var(--border)" }}>{filas.map(f => <li key={f.id} className="flex items-start gap-3 px-3 py-2">
+        <label className="flex min-w-0 flex-1 items-start gap-3">
+          <input type="checkbox" className="mt-1" disabled={ocupado || !cargables.includes(f)} checked={elegidas.includes(f)} onChange={e => marcar(f.id, e.target.checked)} />
           <span className="min-w-0 flex-1">{f.hoja} · {f.nombre}
-            {f.vacia && <span className="block" style={{ color: "var(--warning-text)" }}>Sin datos en el archivo: cargarla deja la sección en 0.</span>}
-            {f.previos > 0 && <span className="block" style={{ color: "var(--warning-text)" }}>Reemplaza {plural(f.previos, "celda ya corregida", "celdas ya corregidas")}.</span>}
+            {f.previos > 0 && <span className="block" style={{ color: "var(--warning-text)" }}>Descarta {plural(f.previos, "celda ya corregida", "celdas ya corregidas")}.</span>}
           </span>
-          <span className="shrink-0" style={suave}>{plural(Object.keys(f.valores).length, "celda distinta", "celdas distintas")}</span>
+          <span className="shrink-0" style={suave}>{cargables.includes(f) ? plural(Object.keys(f.valores).length, "celda cambia", "celdas cambian") : "Igual a lo actual"}</span>
         </label>
+        <select aria-label={`Cómo cargar ${f.hoja} · ${f.nombre}`} value={f.modo} disabled={ocupado} className="shrink-0 rounded-md border px-2 py-1" style={inputStyle}
+          onChange={e => { setModos(prev => ({ ...prev, [f.id]: e.target.value as ModoCarga })); marcar(f.id, true); }}>
+          <option value="reemplazar">Reemplazar</option>
+          <option value="sumar">Sumar</option>
+        </select>
       </li>)}</ul>
     </>}
     {comparacion.avisos.length > 0 && <details open className="mt-3 rounded-lg p-3" style={{ background: "var(--warning-bg)", color: "var(--warning-text)" }}>

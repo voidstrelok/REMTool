@@ -87,21 +87,20 @@ var id = cuerpo.GetProperty("id").GetInt32();
 async Task<(int Codigo, JsonElement Cuerpo)> Comparar(IFormFile f) => Leer(await api.CompararPlanilla(id, f, default));
 
 var igual = await Comparar(Planilla());
-Check(igual.Codigo == 200 && igual.Cuerpo.GetProperty("secciones").GetArrayLength() == 0 && igual.Cuerpo.GetProperty("avisos").GetArrayLength() == 0, "sin diferencias: " + igual.Cuerpo);
+Check(igual.Codigo == 200 && igual.Cuerpo.GetProperty("secciones").GetArrayLength() == 4 && igual.Cuerpo.GetProperty("avisos").GetArrayLength() == 0, "lista también las iguales (se pueden sumar): " + igual.Cuerpo);
 
-// Sección 1: un cambio. Sección 2: vacía. Sección 3: un cambio y un texto (se avisa, no pasa a 0). A02: falta la hoja.
+// Sección 1: un cambio. Sección 2: en cero (no se ofrece). Sección 3: un cambio y un texto (se avisa, no pasa a 0). A02: falta la hoja.
 var (codigo, r) = await Comparar(Planilla(h => { h.Cells["B1"].Value = 10; h.Cells["B2:C2"].Value = null; h.Cells["B3"].Value = 2.5; h.Cells["C3"].Value = "9"; }, conA02: false));
 Check(codigo == 200, "compara: " + r);
 var difieren = r.GetProperty("secciones").EnumerateArray().ToDictionary(s => s.GetProperty("idSeccion").GetInt64());
-Dictionary<string, int> Valores(int i) => difieren[secciones[i].Id].GetProperty("valores").Deserialize<Dictionary<string, int>>()!;
-bool Vacia(int i) => difieren[secciones[i].Id].GetProperty("vacia").GetBoolean();
-Check(difieren.Count == 3 && Valores(0) is { Count: 1 } v0 && v0["B1"] == 10 && !Vacia(0), "sección con cambio: " + r);
-Check(Valores(1) is { Count: 2 } v1 && v1["B2"] == 0 && Vacia(1), "sección vacía");
-Check(Valores(2) is { Count: 1 } v2 && v2["C3"] == 9 && !Vacia(2), "valor ilegible no se carga");
+Dictionary<string, int[]> Valores(int i) => difieren[secciones[i].Id].GetProperty("valores").Deserialize<Dictionary<string, int[]>>()!;
+Check(difieren.Count == 2 && Valores(0) is { Count: 2 } v0 && v0["B1"].SequenceEqual([1, 10]) && v0["C1"].SequenceEqual([2, 2]), "sección con cambio: " + r);
+Check(!difieren.ContainsKey(secciones[1].Id), "sección en cero no se lista");
+Check(Valores(2) is { Count: 1 } v2 && v2["C3"].SequenceEqual([6, 9]), "valor ilegible no se carga");
 Check(r.GetProperty("avisos").GetArrayLength() == 2, "avisos: " + r);
 
 // Lo que se compara se puede guardar, y enviar la corrección queda con esos cambios.
-var guardada = Leer(await api.GuardarSeccion(id, secciones[0].Id, Valores(0), default));
+var guardada = Leer(await api.GuardarSeccion(id, secciones[0].Id, Valores(0).ToDictionary(v => v.Key, v => v.Value[1]), default));
 Check(guardada.Item1 == 200 && guardada.Item2.GetProperty("cambios").GetProperty("B1").Deserialize<int[]>()!.SequenceEqual([1, 10]), "guarda: " + guardada.Item2);
 
 // El mes y el establecimiento del archivo no se comprueban, aunque no existan.

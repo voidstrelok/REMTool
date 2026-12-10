@@ -1,7 +1,7 @@
 // Totales y diferencias de una corrección.
 // Ejecutar: node --experimental-strip-types scripts/correccion.check.ts
 import assert from "node:assert/strict";
-import { actualesIniciales, desplazar, diferencias, filtrarSecciones, leerNumero, leerPegado, recalcularTotales } from "../src/lib/correccion.ts";
+import { actualesIniciales, desplazar, diferencias, filtrarSecciones, leerNumero, leerPegado, recalcularTotales, valoresCarga } from "../src/lib/correccion.ts";
 import type { SeccionCorreccion } from "../src/lib/correccion.ts";
 
 const s = {
@@ -33,6 +33,10 @@ assert.equal(leerNumero(" 1.234 "), 1234);
 assert.equal(leerNumero(""), "");
 assert.equal(leerNumero("-3"), null);
 assert.equal(leerNumero("1,5"), null);
+
+// Cargar desde archivo: [actual, archivo].
+assert.deepEqual(valoresCarga({ A1: [2, 5], A2: [3, 3], A3: [4, 0] }, "reemplazar"), { A1: 5, A3: 0 });
+assert.deepEqual(valoresCarga({ A1: [2, 5], A2: [3, 3], A3: [4, 0] }, "sumar"), { A1: 7, A2: 6 });
 
 // Búsqueda de secciones.
 const secs = [{ hoja: "A01", nombre: "Sección B: Controles" }, { hoja: "A03", nombre: "Sección A: Aplicación" }];

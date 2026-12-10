@@ -124,8 +124,8 @@ public sealed class CorreccionController(RemToolDataContext db, IRemAnalyzer ana
     }
 
     /// <summary>
-    /// Compara un .xlsm con la información actual y devuelve las secciones que difieren, con los valores del archivo. No guarda:
-    /// el sector elige cuáles cargar y cada una se guarda con GuardarSeccion.
+    /// Lee un .xlsm y devuelve sus secciones con datos: { celda: [actual, archivo] }, sin las celdas en 0 en ambos. No guarda:
+    /// el sector elige cuáles cargar y si cada una reemplaza o suma, y se guardan con GuardarSeccion.
     /// </summary>
     [HttpPost("mias/{id:int}/planilla"), Authorize(Policy = "Sector"), RequestSizeLimit(EntregaController.MaxArchivo)]
     public async Task<IActionResult> CompararPlanilla(int id, IFormFile? archivo, CancellationToken ct)
@@ -171,17 +171,16 @@ public sealed class CorreccionController(RemToolDataContext db, IRemAnalyzer ana
             if (package.Workbook.Worksheets[hoja.Key] is not { } ws) { avisos.Add($"El archivo no tiene la hoja {hoja.Key}."); continue; }
             foreach (var seccion in hoja.GroupBy(x => x.Id))
             {
-                var valores = new Dictionary<string, int>();
-                var vacia = true;
+                var valores = new Dictionary<string, int[]>();
                 foreach (var celda in seccion.Select(x => x.CeldaBase).Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     if (!actuales.TryGetValue((seccion.Key, celda.ToUpperInvariant()), out var actual)) continue;
                     var valor = LeerCelda(ws.Cells[celda].Value);
                     if (valor is null) avisos.Add($"{hoja.Key} {celda}: «{ws.Cells[celda].Text}» no es un número entero; no se carga.");
-                    if (valor != 0) vacia = false;
-                    if (valor is { } v && v != actual) valores[celda] = v;
+                    if (valor is { } v && (v != 0 || actual != 0)) valores[celda] = [actual, v];
                 }
-                if (valores.Count > 0) secciones.Add(new { idSeccion = seccion.Key, vacia, valores });
+                // Una sección en cero en el archivo no se ofrece: para dejarla en 0 se agrega a mano.
+                if (valores.Values.Any(v => v[1] != 0)) secciones.Add(new { idSeccion = seccion.Key, valores });
             }
         }
         return Ok(new { secciones, avisos });

@@ -34,12 +34,19 @@ export interface ResumenCorreccion {
 
 export interface OpcionEstablecimiento { id: number; codDeis: string; nombre: string; series: string[] }
 
-/** Un .xlsm comparado con la información actual: secciones que difieren, con los valores del archivo. */
+/** Secciones con datos de un .xlsm: celda → [valor actual, valor del archivo]. */
 export interface ComparacionPlanilla {
-  /** vacia: en el archivo la sección no tiene datos (cargarla deja sus celdas en 0). */
-  secciones: { idSeccion: number; vacia: boolean; valores: Record<string, number> }[];
+  secciones: { idSeccion: number; valores: Record<string, [number, number]> }[];
   avisos: string[];
 }
+
+export type ModoCarga = "reemplazar" | "sumar";
+
+/** Celdas que cambian al cargar una sección del archivo: su valor reemplaza al actual o se le suma. */
+export const valoresCarga = (valores: Record<string, [number, number]>, modo: ModoCarga): Record<string, number> =>
+  Object.fromEntries(Object.entries(valores)
+    .map(([c, [actual, archivo]]) => [c, modo === "sumar" ? actual + archivo : archivo, actual] as const)
+    .filter(([, nuevo, actual]) => nuevo !== actual).map(([c, nuevo]) => [c, nuevo]));
 
 /** Valor actual de una celda que no es total. */
 export const base = (s: SeccionCorreccion, celda: string) => Number(s.valores[celda] ?? 0) || 0;
