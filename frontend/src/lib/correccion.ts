@@ -32,6 +32,20 @@ export interface ResumenCorreccion {
   estado: EstadoEntrega; creadoEn: string; enviadaEn: string | null; aceptadaEn: string | null; secciones: number; celdas: number;
 }
 
+/** Una planilla y hoja corregida del reporte de correcciones aceptadas. */
+export interface FilaReporte { mes: number; archivo: string; version: string; hoja: string; celda: string; comentario: string }
+
+export const COLUMNAS_REPORTE = ["MES", "ARCHIVO", "Versión", "HOJA", "CELDA", "COMENTARIO"];
+
+/**
+ * Reporte como texto tabulado para pegar en Excel, con encabezado. El comentario queda en una línea, sin comillas dobles
+ * ni signos iniciales (= + - @): Excel los leería como varias celdas o como fórmula.
+ */
+export const textoReporte = (filas: FilaReporte[]): string =>
+  [COLUMNAS_REPORTE, ...filas.map(f => [f.mes, f.archivo, f.version, f.hoja, f.celda,
+    f.comentario.replace(/\s+/g, " ").replaceAll('"', "'").replace(/^[\s=+\-@]+/, "").trim()])]
+    .map(f => f.join("\t")).join("\n");
+
 export interface OpcionEstablecimiento { id: number; codDeis: string; nombre: string; series: string[] }
 
 /** Secciones con datos de un .xlsm: celda → [valor actual, valor del archivo]. */

@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Download, Loader2, RotateCcw, Undo2 } from "lucide-react";
+import { CheckCircle2, Copy, Download, Loader2, RotateCcw, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ESTADOS, MESES, fechaHora, plural } from "@/lib/entrega";
-import type { Correccion, ResumenCorreccion } from "@/lib/correccion";
+import { COLUMNAS_REPORTE, textoReporte, type Correccion, type FilaReporte, type ResumenCorreccion } from "@/lib/correccion";
 import { Historial, suave, tarjeta } from "../components/EntregaPlanillas";
 import TablaCorreccion from "../components/TablaCorreccion";
 import InternoGate, { inputStyle, internoDescargar, internoFetch } from "../Interno/InternoGate";
@@ -45,6 +45,7 @@ function Lista() {
     {error && <p role="alert" className="rounded-lg p-3" style={{ background: "var(--error-bg)", color: "var(--error-dark)" }}>{error}</p>}
     {!filas && !error && <p className="flex items-center gap-2" style={suave}><Loader2 size={16} className="animate-spin" aria-hidden />Cargando…</p>}
     {filas?.length === 0 && <p style={suave}>No hay correcciones enviadas.</p>}
+    {filas?.some(f => f.estado === "aceptada") && <Reporte lista={filas} />}
     <ul className="flex flex-col gap-2">{(filas ?? []).map(f => {
       const abiertaAqui = abierta?.id === f.id;
       return <li key={f.id} className="rounded-lg border p-3" style={{ borderColor: "var(--border)", background: "var(--bg)" }}>
@@ -61,6 +62,46 @@ function Lista() {
       </li>;
     })}</ul>
   </div>;
+}
+
+/** Correcciones aceptadas, una fila por planilla y hoja, para copiar y pegar. Se rearma cada vez que se recarga la lista. */
+function Reporte({ lista }: { lista: ResumenCorreccion[] }) {
+  const [desde, setDesde] = useState(() => { const h = new Date(); return `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, "0")}-01`; });
+  const [filas, setFilas] = useState<FilaReporte[] | null>(null);
+  const [aviso, setAviso] = useState("");
+
+  useEffect(() => {
+    if (!desde) return;
+    let vigente = true;
+    setFilas(null); setAviso("");
+    internoFetch<FilaReporte[]>(`correccion/reporte?desde=${new Date(`${desde}T00:00`).toISOString()}`)
+      .then(f => { if (vigente) setFilas(f); }).catch(e => { if (vigente) setAviso(mensaje(e)); });
+    return () => { vigente = false; };
+  }, [desde, lista]);
+
+  const copiar = async () => {
+    try { await navigator.clipboard.writeText(textoReporte(filas!)); setAviso("Copiado."); }
+    catch { setAviso("El navegador no permitió copiar: seleccione la tabla y use Ctrl+C."); }
+  };
+
+  return <section className="flex flex-col gap-3 rounded-lg border p-4" style={tarjeta}>
+    <div className="flex flex-wrap items-center gap-3">
+      <h3 className="font-bold">Reporte de correcciones</h3>
+      <label className="flex items-center gap-2">Aceptadas desde
+        <input type="date" required value={desde} onChange={e => setDesde(e.target.value)} className="rounded-md border px-2 py-1" style={inputStyle} />
+      </label>
+      <Button size="sm" disabled={!filas?.length} onClick={() => void copiar()}><Copy aria-hidden />Copiar reporte</Button>
+      <span style={suave} aria-live="polite">{aviso}</span>
+    </div>
+    {filas?.length === 0 && <p style={suave}>No hay correcciones aceptadas desde esa fecha.</p>}
+    {filas && filas.length > 0 && <div className="max-h-72 overflow-auto"><table className="w-full text-left">
+      <thead><tr style={suave}>{COLUMNAS_REPORTE.map(c => <th key={c} className="pr-4 font-normal">{c}</th>)}</tr></thead>
+      <tbody>{filas.map((f, i) => <tr key={i} className="align-top">
+        <td className="pr-4">{f.mes}</td><td className="pr-4">{f.archivo}</td><td className="whitespace-nowrap pr-4">{f.version}</td>
+        <td className="pr-4">{f.hoja}</td><td className="break-all pr-4">{f.celda}</td><td>{f.comentario}</td>
+      </tr>)}</tbody>
+    </table></div>}
+  </section>;
 }
 
 function Revision({ c, onResuelta, onError }: { c: Correccion; onResuelta: (c: Correccion) => void; onError: (t: string) => void }) {

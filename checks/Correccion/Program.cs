@@ -122,6 +122,21 @@ Check(Leer(await api.Enviar(id, new("m"), default)).Item1 == 200 && (await Compa
 
 Console.WriteLine("Corrección desde .xlsm OK");
 
+// Reporte: sólo aceptadas desde la fecha; una fila por hoja, con las celdas de todas sus secciones.
+async Task<JsonElement> Reporte(DateTime desde) => Leer(await api.Reporte(desde, default)).Item2;
+var ayer = DateTime.UtcNow.AddDays(-1);
+Check((await Reporte(ayer)).GetArrayLength() == 0, "sin aceptar no va al reporte");
+var variasSecciones = JsonSerializer.Serialize(new Dictionary<string, Dictionary<string, int[]>>
+{
+    [$"{secciones[3].Id}"] = new() { ["B1"] = [7, 9] }, [$"{secciones[2].Id}"] = new() { ["C3"] = [6, 9] }, [$"{secciones[0].Id}"] = new() { ["B1"] = [1, 10], ["C1"] = [2, 3] },
+});
+await db.Database.ExecuteSqlAsync($"""UPDATE "REMTool".correccion_rem SET cambios = {variasSecciones}::jsonb WHERE id = {id}""");
+Check(Leer(await api.Aceptar(id, new(null), default)).Item1 == 200, "acepta");
+var reporteFilas = (await Reporte(ayer)).EnumerateArray().Select(f => string.Join("|", f.EnumerateObject().Select(p => p.Value.ToString()))).ToList();
+Check(reporteFilas.SequenceEqual([$"2|105307A02corr|{Version}|A01|B1,C1,C3|m", $"2|105307A02corr|{Version}|A02|B1|m"]), "reporte: " + string.Join(" / ", reporteFilas));
+Check((await Reporte(DateTime.UtcNow.AddDays(1))).GetArrayLength() == 0, "respeta la fecha");
+Console.WriteLine("Reporte de correcciones OK");
+
 // ZIP de una entrega: nombres repetidos o con rutas no se pisan ni salen de su carpeta; las purgadas no van.
 await db.Database.ExecuteSqlAsync($"""
     INSERT INTO "REMTool".entrega_rem (id, id_sector, mes, "año") VALUES (900, {est.id_sector}, 5, 2026), (901, {est.id_sector}, 6, 2026);

@@ -1,7 +1,7 @@
 // Totales y diferencias de una corrección.
 // Ejecutar: node --experimental-strip-types scripts/correccion.check.ts
 import assert from "node:assert/strict";
-import { actualesIniciales, desplazar, diferencias, filtrarSecciones, leerNumero, leerPegado, recalcularTotales, valoresCarga } from "../src/lib/correccion.ts";
+import { actualesIniciales, desplazar, diferencias, filtrarSecciones, leerNumero, leerPegado, recalcularTotales, textoReporte, valoresCarga } from "../src/lib/correccion.ts";
 import type { SeccionCorreccion } from "../src/lib/correccion.ts";
 
 const s = {
@@ -37,6 +37,14 @@ assert.equal(leerNumero("1,5"), null);
 // Cargar desde archivo: [actual, archivo].
 assert.deepEqual(valoresCarga({ A1: [2, 5], A2: [3, 3], A3: [4, 0] }, "reemplazar"), { A1: 5, A3: 0 });
 assert.deepEqual(valoresCarga({ A1: [2, 5], A2: [3, 3], A3: [4, 0] }, "sumar"), { A1: 7, A2: 6 });
+
+// Reporte para copiar: una línea por fila, aunque el motivo traiga saltos, comillas o un guion inicial.
+const fila = { mes: 7, archivo: "105307A07corr", version: "Versión 1.2: Junio 2026", hoja: "A11", celda: "I144,K144", comentario: "Correccion laboratorio." };
+assert.equal(textoReporte([fila, { ...fila, comentario: "- Uno\n\t\"dos\" " }]), [
+  "MES\tARCHIVO\tVersión\tHOJA\tCELDA\tCOMENTARIO",
+  "7\t105307A07corr\tVersión 1.2: Junio 2026\tA11\tI144,K144\tCorreccion laboratorio.",
+  "7\t105307A07corr\tVersión 1.2: Junio 2026\tA11\tI144,K144\tUno 'dos'",
+].join("\n"));
 
 // Búsqueda de secciones.
 const secs = [{ hoja: "A01", nombre: "Sección B: Controles" }, { hoja: "A03", nombre: "Sección A: Aplicación" }];

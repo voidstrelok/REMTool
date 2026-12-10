@@ -252,6 +252,27 @@ public sealed class CorreccionController(RemToolDataContext db, IRemAnalyzer ana
         WHERE c.estado <> 'preparacion' ORDER BY c.estado = 'enviada' DESC, COALESCE(c.enviada_en, c.creado_en) DESC LIMIT 200
         """)).Select(Resumen));
 
+    /// <summary>Correcciones aceptadas desde una fecha, una fila por planilla y hoja, para el reporte que se copia a Excel o al correo.</summary>
+    [HttpGet("reporte"), Authorize]
+    public async Task<IActionResult> Reporte(DateTime desde, CancellationToken ct)
+    {
+        var aceptadas = await FilasAsync(ct, "WHERE c.estado = 'aceptada' AND c.aceptada_en >= {0} ORDER BY c.aceptada_en, c.id", desde.ToUniversalTime());
+        var cambios = aceptadas.ToDictionary(c => c.Id, c => Leer(c.Cambios));
+        var ids = cambios.Values.SelectMany(x => x.Keys).Select(long.Parse).Distinct().ToList();
+        var secciones = await db.SeccionRem.AsNoTracking().Where(s => ids.Contains(s.Id))
+            .OrderBy(s => s.VersionHoja!.Orden).ThenBy(s => s.Orden)
+            .Select(s => new { s.Id, Hoja = s.VersionHoja!.HojaRem.Nombre }).ToListAsync(ct);
+        return Ok(aceptadas.SelectMany(c => secciones
+            .Select(s => new { s.Hoja, Celdas = cambios[c.Id].GetValueOrDefault(s.Id.ToString(CultureInfo.InvariantCulture))?.Keys.ToList() ?? [] })
+            .Where(s => s.Celdas.Count > 0)
+            .GroupBy(s => s.Hoja)
+            .Select(g => new
+            {
+                c.Mes, archivo = $"{c.CodDeis}{c.Serie}{c.Mes:D2}corr", c.Version, hoja = g.Key,
+                celda = string.Join(",", g.SelectMany(s => s.Celdas)), comentario = c.Motivo ?? "",
+            })));
+    }
+
     [HttpGet("{id:int}"), Authorize]
     public async Task<IActionResult> Detalle(int id, CancellationToken ct) =>
         await FilaAsync(id, ct) is { } c ? Ok(await DetalleAsync(c, ct)) : NoEncontrada();
