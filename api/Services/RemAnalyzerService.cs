@@ -124,10 +124,10 @@ public sealed class RemAnalyzerService : IRemAnalyzer
 
             CompararExpectativa(result, "serie", expectativas?.Serie, serie,
                 value => string.Equals(value, serie, StringComparison.OrdinalIgnoreCase),
-                value => $"La planilla corresponde a la serie '{value}', pero se seleccionó '{expectativas?.Serie}'.");
+                value => $"La planilla corresponde a la serie '{serie}', pero se seleccionó '{value}'.");
             CompararExpectativa(result, "version", expectativas?.Version, versionArchivo,
                 value => string.Equals(value?.Trim(), versionArchivo, StringComparison.OrdinalIgnoreCase),
-                value => $"La planilla corresponde a la versión '{value}', pero se seleccionó '{expectativas?.Version}'.");
+                value => $"La planilla corresponde a la versión '{versionArchivo}', pero se seleccionó '{value}'.");
             if (!soloValidarSerieYVersion)
             {
                 CompararExpectativa(result, "mes", expectativas?.Mes?.ToString(CultureInfo.InvariantCulture), mes.ToString(CultureInfo.InvariantCulture),

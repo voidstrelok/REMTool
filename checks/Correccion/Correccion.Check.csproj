@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Check de cargar secciones de una corrección desde un .xlsm. Recrea la BDD: usar SÓLO una desechable cuyo nombre termine en "_check".
+       Ejecutar: dotnet run "Host=...;Database=correccion_check;..."  (desde checks/Correccion) -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\api\RemTool.csproj" />
+  </ItemGroup>
+</Project>

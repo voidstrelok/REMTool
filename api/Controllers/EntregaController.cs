@@ -19,7 +19,7 @@ namespace RemTool.Controllers;
 // Sin [Authorize] de clase: se sumaría a Policy = "Sector". Departamento = [Authorize] por método.
 public sealed class EntregaController(RemToolDataContext db, IRemAnalyzer analyzer) : ControllerBase
 {
-    const long MaxArchivo = 30_000_000;
+    internal const long MaxArchivo = 30_000_000;
     const int MaxTexto = 2_000;
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -91,9 +91,8 @@ public sealed class EntregaController(RemToolDataContext db, IRemAnalyzer analyz
     public async Task<IActionResult> Subir([FromForm] int mes, [FromForm(Name = "año")] int año, IFormFile? archivo, [FromForm] int? idBase, CancellationToken ct)
     {
         if (Periodo(mes, año) is { } error) return error;
-        if (archivo is null || archivo.Length == 0) return BadRequest(new { error = "No se ha enviado ningún archivo." });
-        if (!string.Equals(Path.GetExtension(archivo.FileName), ".xlsm", StringComparison.OrdinalIgnoreCase))
-            return BadRequest(new { error = "Sólo se permiten archivos con extensión .xlsm." });
+        var (bytes, errorArchivo) = await LeerXlsmAsync(archivo, ct);
+        if (bytes is null) return BadRequest(new { error = errorArchivo });
 
         var sector = await SectorAsync(ct);
         await db.Database.ExecuteSqlAsync($"""
@@ -112,16 +111,10 @@ public sealed class EntregaController(RemToolDataContext db, IRemAnalyzer analyz
             if (planillaBase is null) return NotFound(new { error = "No se encontró la planilla base." });
         }
 
-        using var ms = new MemoryStream();
-        await archivo.CopyToAsync(ms, ct);
-        var bytes = ms.ToArray();
-        // Un .xlsm es un zip ("PK"); con contraseña o renombrado desde .xls no lo es y EPPlus responde en inglés.
-        if (bytes is not [(byte)'P', (byte)'K', ..])
-            return BadRequest(new { error = "El archivo no es una planilla .xlsm válida. Si tiene contraseña, quítela en Excel, guárdelo y súbalo otra vez." });
         AnalisisRemDTO analisis;
         try
         {
-            analisis = await analyzer.AnalizarAsync(ms, planillaBase is null
+            analisis = await analyzer.AnalizarAsync(new MemoryStream(bytes), planillaBase is null
                 ? new RemAnalysisExpectations { Mes = mes, Año = año }
                 : new RemAnalysisExpectations { Serie = planillaBase.Serie, Version = planillaBase.Version, SoloValidarSerieYVersion = true }, ct);
         }
@@ -133,7 +126,7 @@ public sealed class EntregaController(RemToolDataContext db, IRemAnalyzer analyz
 
         var json = JsonSerializer.Serialize(analisis, Json);
         var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-        var nombreArchivo = Path.GetFileName(archivo.FileName);
+        var nombreArchivo = Path.GetFileName(archivo!.FileName);
         if (nombreArchivo.Length > 260) nombreArchivo = nombreArchivo[^260..];
         int id;
         if (planillaBase is null)
@@ -304,6 +297,20 @@ public sealed class EntregaController(RemToolDataContext db, IRemAnalyzer analyz
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    /// <summary>Contenido del .xlsm subido, o el motivo por el que no sirve.</summary>
+    internal static async Task<(byte[]? Bytes, string? Error)> LeerXlsmAsync(IFormFile? archivo, CancellationToken ct)
+    {
+        if (archivo is null || archivo.Length == 0) return (null, "No se ha enviado ningún archivo.");
+        if (!string.Equals(Path.GetExtension(archivo.FileName), ".xlsm", StringComparison.OrdinalIgnoreCase))
+            return (null, "Sólo se permiten archivos con extensión .xlsm.");
+        using var ms = new MemoryStream();
+        await archivo.CopyToAsync(ms, ct);
+        var bytes = ms.ToArray();
+        // Un .xlsm es un zip ("PK"); con contraseña o renombrado desde .xls no lo es y EPPlus responde en inglés.
+        return bytes is [(byte)'P', (byte)'K', ..] ? (bytes, null)
+            : (null, "El archivo no es una planilla .xlsm válida. Si tiene contraseña, quítela en Excel, guárdelo y súbalo otra vez.");
+    }
 
     Task<long> SectorAsync(CancellationToken ct) => db.Database.SqlQuery<long>($"""
         SELECT id_sector AS "Value" FROM "REMTool".usuario_interno WHERE usuario = {Usuario} AND id_sector IS NOT NULL

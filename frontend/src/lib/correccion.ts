@@ -34,6 +34,13 @@ export interface ResumenCorreccion {
 
 export interface OpcionEstablecimiento { id: number; codDeis: string; nombre: string; series: string[] }
 
+/** Un .xlsm comparado con la información actual: secciones que difieren, con los valores del archivo. */
+export interface ComparacionPlanilla {
+  /** vacia: en el archivo la sección no tiene datos (cargarla deja sus celdas en 0). */
+  secciones: { idSeccion: number; vacia: boolean; valores: Record<string, number> }[];
+  avisos: string[];
+}
+
 /** Valor actual de una celda que no es total. */
 export const base = (s: SeccionCorreccion, celda: string) => Number(s.valores[celda] ?? 0) || 0;
 

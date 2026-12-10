@@ -19,7 +19,7 @@ namespace RemTool.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/correccion")]
-public sealed class CorreccionController(RemToolDataContext db) : ControllerBase
+public sealed class CorreccionController(RemToolDataContext db, IRemAnalyzer analyzer) : ControllerBase
 {
     static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
@@ -121,6 +121,70 @@ public sealed class CorreccionController(RemToolDataContext db) : ControllerBase
             UPDATE "REMTool".correccion_rem SET cambios = cambios || {json}::jsonb WHERE id = {id} AND estado IN ('preparacion', 'devuelta')
             """, ct);
         return n == 0 ? Conflict(new { error = "La corrección cambió de estado; recargue la página." }) : Ok(Seccion(s, tabla, nuevos));
+    }
+
+    /// <summary>
+    /// Compara un .xlsm con la información actual y devuelve las secciones que difieren, con los valores del archivo. No guarda:
+    /// el sector elige cuáles cargar y cada una se guarda con GuardarSeccion.
+    /// </summary>
+    [HttpPost("mias/{id:int}/planilla"), Authorize(Policy = "Sector"), RequestSizeLimit(EntregaController.MaxArchivo)]
+    public async Task<IActionResult> CompararPlanilla(int id, IFormFile? archivo, CancellationToken ct)
+    {
+        var c = await MiaAsync(id, ct);
+        if (c is null) return NoEncontrada();
+        if (!Editable(c.Estado)) return NoEditable(c.Estado);
+        var (bytes, error) = await EntregaController.LeerXlsmAsync(archivo, ct);
+        if (bytes is null) return BadRequest(new { error });
+
+        // Sólo se exige la misma versión (y su serie): el mes y el establecimiento del archivo no se comprueban.
+        try
+        {
+            var analisis = await analyzer.AnalizarAsync(new MemoryStream(bytes),
+                new RemAnalysisExpectations { Serie = c.Serie, Version = c.Version, SoloValidarSerieYVersion = true }, ct);
+            var distintos = analisis.Validaciones.Where(v => v.Campo is "serie" or "version").Select(v => v.Mensaje).ToList();
+            if (distintos.Count > 0) return BadRequest(new { error = string.Join(" ", distintos) });
+        }
+        catch (RemAnalysisException ex) { return BadRequest(new { error = ex.Message }); }
+
+        // Valor actual por sección y celda; mismas coordenadas que ConstruirTabla.
+        var datos = await DatosAsync(c, ct);
+        var actuales = new Dictionary<(long, string), int>();
+        foreach (var p in await db.Prestacion.AsNoTracking().Include(p => p.Coordenadas).Where(p => p.id_version == c.IdVersion && p.IdSeccion != null).ToListAsync(ct))
+        {
+            var coordenadas = p.Coordenadas.Count > 0 ? p.Coordenadas.OrderBy(x => x.Orden).Select(x => x.CeldaBase).ToList() : p.Coordenada;
+            for (var i = 0; i < coordenadas.Count; i++)
+                actuales[(p.IdSeccion!.Value, coordenadas[i].ToUpperInvariant())] = datos.GetValueOrDefault(p.Id)?.Valores.ElementAtOrDefault(i) ?? 0;
+        }
+        // Mismo criterio que Editables, sin cargar la estructura completa de la versión.
+        var celdas = await db.SeccionRem.AsNoTracking()
+            .Where(s => s.VersionHoja != null && s.VersionHoja.IdVersion == c.IdVersion)
+            .SelectMany(s => s.Filas.SelectMany(f => f.Celdas)
+                .Where(x => x.EsEntradaPrestacion && !x.EsTotal && string.IsNullOrWhiteSpace(x.FormulaOrigen))
+                .Select(x => new { s.Id, Hoja = s.VersionHoja!.HojaRem.Nombre, x.CeldaBase }))
+            .ToListAsync(ct);
+
+        using var package = new ExcelPackage(new MemoryStream(bytes));
+        var avisos = new List<string>();
+        var secciones = new List<object>();
+        foreach (var hoja in celdas.GroupBy(x => x.Hoja))
+        {
+            if (package.Workbook.Worksheets[hoja.Key] is not { } ws) { avisos.Add($"El archivo no tiene la hoja {hoja.Key}."); continue; }
+            foreach (var seccion in hoja.GroupBy(x => x.Id))
+            {
+                var valores = new Dictionary<string, int>();
+                var vacia = true;
+                foreach (var celda in seccion.Select(x => x.CeldaBase).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!actuales.TryGetValue((seccion.Key, celda.ToUpperInvariant()), out var actual)) continue;
+                    var valor = LeerCelda(ws.Cells[celda].Value);
+                    if (valor is null) avisos.Add($"{hoja.Key} {celda}: «{ws.Cells[celda].Text}» no es un número entero; no se carga.");
+                    if (valor != 0) vacia = false;
+                    if (valor is { } v && v != actual) valores[celda] = v;
+                }
+                if (valores.Count > 0) secciones.Add(new { idSeccion = seccion.Key, vacia, valores });
+            }
+        }
+        return Ok(new { secciones, avisos });
     }
 
     [HttpDelete("mias/{id:int}/secciones/{idSeccion:long}"), Authorize(Policy = "Sector")]
@@ -454,6 +518,16 @@ public sealed class CorreccionController(RemToolDataContext db) : ControllerBase
 
     static int Entero(string? s) =>
         decimal.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) ? (int)Math.Round(d) : 0;
+
+    /// <summary>Valor de una celda del .xlsm: vacía = 0; null si no es un entero sin signo (texto, decimal, error de fórmula).</summary>
+    internal static int? LeerCelda(object? valor) => valor switch
+    {
+        null => 0,
+        string t when string.IsNullOrWhiteSpace(t) => 0,
+        string t => int.TryParse(t, NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out var n) ? n : null,
+        double d => d is >= 0 and <= int.MaxValue && d == Math.Floor(d) ? (int)d : null,
+        _ => null,
+    };
 
     static bool Editable(string estado) => estado is "preparacion" or "devuelta";
 

@@ -1,0 +1,123 @@
+using System.Security.Claims;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+using OfficeOpenXml;
+using RemTool.Controllers;
+using RemTool.Dal.Migrations;
+using RemTool.Services;
+using RemTool.Shared;
+
+static void Check(bool ok, string what) { if (!ok) throw new Exception("FALLA: " + what); }
+
+var conexion = args.ElementAtOrDefault(0) ?? throw new ArgumentException("Falta la cadena de conexión.");
+if (new NpgsqlConnectionStringBuilder(conexion).Database?.EndsWith("_check") != true) throw new ArgumentException("Sólo corre sobre una base desechable cuyo nombre termine en _check.");
+ExcelPackage.License.SetNonCommercialOrganization("DESAM Monte Patria");
+
+await using var db = new RemToolDataContext(new DbContextOptionsBuilder<RemToolDataContext>().UseNpgsql(conexion).Options);
+Task Sql(string sql) => db.Database.ExecuteSqlRawAsync(sql.Replace("{", "{{").Replace("}", "}}"));
+await db.Database.EnsureDeletedAsync();
+await db.GetService<IRelationalDatabaseCreator>().CreateAsync();
+// El modelo usa secuencias que no declara: se crean antes que las tablas.
+var ddl = db.Database.GenerateCreateScript();
+await Sql("""CREATE SCHEMA IF NOT EXISTS "REMTool"; """ + string.Concat(Regex.Matches(ddl, @"nextval\('(.+?)'").Select(m => m.Groups[1].Value).Distinct().Select(n => $"CREATE SEQUENCE IF NOT EXISTS {n};")));
+await Sql(ddl);
+foreach (var m in new Microsoft.EntityFrameworkCore.Migrations.Migration[] { new AddUsuarioInterno(), new AddEntregasRem(), new AddCorreccionesRem(), new AddPlantillaRem() })
+    foreach (var op in m.UpOperations.OfType<SqlOperation>()) await Sql(op.Sql);
+
+// Tres secciones en A01 (filas 1 a 3, celdas B y C) y una en A02; actual: 1 2 / 3 4 / 5 6 / 7 8.
+const string Version = "Versión check";
+var est = new Establecimiento { Nombre = "CESFAM", CodDeis = "105307", Sector = new Sector { Nombre = "S1" } };
+var otro = new Establecimiento { Nombre = "Otro", CodDeis = "105308", Sector = est.Sector };
+var version = new VersionRem { Nombre = Version, Fecha = new DateOnly(2026, 1, 1), SerieRem = new SerieRem { Nombre = "A" } };
+var reporte = new Reporte { Establecimiento = est, Comuna = new Comuna { Nombre = "MP", CodDeis = "04303" }, Mes = 2, Año = 2026 };
+db.AddRange(est, otro, version, reporte);
+var secciones = new List<SeccionRem>();
+foreach (var (nombreHoja, filas) in new[] { ("A01", 3), ("A02", 1) })
+{
+    var hoja = new HojaRem { Nombre = nombreHoja, SerieRem = version.SerieRem };
+    var vh = new VersionHojaRem { VersionRem = version, HojaRem = hoja, Orden = secciones.Count };
+    for (var f = 1; f <= filas; f++)
+    {
+        var s = new SeccionRem { VersionHoja = vh, Codigo = $"{nombreHoja}:{f}", Nombre = $"Sección {f}", Orden = f };
+        var fila = new FilaSeccionRem { Seccion = s, Orden = 1, FilaOrigen = f, TipoFila = "DATO" };
+        var p = new Prestacion { VersionRem = version, HojaRem = hoja, Seccion = s, FilaSeccion = fila, CodigoPrestacion = $"{nombreHoja}{f}", Nombre = "P", IsEnabled = true, Coordenada = [$"B{f}", $"C{f}"] };
+        foreach (var (col, i) in new[] { ("B", 0), ("C", 1) })
+        {
+            var celda = new CeldaSeccionRem { Fila = fila, FilaOrigen = f, ColumnaOrigen = i + 2, CeldaBase = $"{col}{f}", CeldaDiccionario = $"{col}{f}", EsEntradaPrestacion = true };
+            p.Coordenadas.Add(new CoordenadaPrestacion { Celda = celda, Orden = i, CodigoColumna = $"Col0{i + 1}", CeldaBase = celda.CeldaBase, CeldaDiccionario = celda.CeldaBase });
+        }
+        var n = secciones.Count * 2;
+        db.Add(p);
+        db.Add(new Registro { Prestacion = p, Reporte = reporte, Valor = [n + 1, n + 2] });
+        secciones.Add(s);
+    }
+}
+await db.SaveChangesAsync();
+await db.Database.ExecuteSqlAsync($"""INSERT INTO "REMTool".usuario_interno (usuario, nombre, password_hash, id_sector) VALUES ('u', 'U', 'x', {est.id_sector})""");
+
+IFormFile Planilla(Action<ExcelWorksheet>? a01 = null, string deis = "105307", string mes = "02", string nombreVersion = Version, bool conA02 = true, string archivo = "rem.xlsm")
+{
+    using var x = new ExcelPackage();
+    var n = x.Workbook.Worksheets.Add("NOMBRE");
+    for (var i = 0; i < 6; i++) n.Cells[3, 3 + i].Value = deis[i].ToString();
+    n.Cells["C6"].Value = mes[..1]; n.Cells["D6"].Value = mes[1..]; n.Cells["A9"].Value = nombreVersion; n.Cells["B17"].Value = "SERIE A";
+    var h = x.Workbook.Worksheets.Add("A01");
+    for (var i = 0; i < 6; i++) h.Cells[i / 2 + 1, i % 2 + 2].Value = i + 1;
+    if (conA02) { var h2 = x.Workbook.Worksheets.Add("A02"); h2.Cells["B1"].Value = 7; h2.Cells["C1"].Value = 8; }
+    a01?.Invoke(h);
+    var bytes = x.GetAsByteArray();
+    return new FormFile(new MemoryStream(bytes), 0, bytes.Length, "archivo", archivo);
+}
+var api = new CorreccionController(db, new RemAnalyzerService(db, NullLogger<RemAnalyzerService>.Instance))
+{
+    ControllerContext = new() { HttpContext = new DefaultHttpContext { User = new(new ClaimsIdentity([new(ClaimTypes.Name, "u")], "check")) } },
+};
+static (int, JsonElement) Leer(IActionResult r) => r is ObjectResult o ? (o.StatusCode ?? 200, JsonSerializer.SerializeToElement(o.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web))) : throw new Exception("FALLA: respuesta " + r);
+var (creada, cuerpo) = Leer(await api.Crear(new(2, 2026, est.Id, "A"), default));
+Check(creada == 200, "crea: " + cuerpo);
+var id = cuerpo.GetProperty("id").GetInt32();
+async Task<(int Codigo, JsonElement Cuerpo)> Comparar(IFormFile f) => Leer(await api.CompararPlanilla(id, f, default));
+
+var igual = await Comparar(Planilla());
+Check(igual.Codigo == 200 && igual.Cuerpo.GetProperty("secciones").GetArrayLength() == 0 && igual.Cuerpo.GetProperty("avisos").GetArrayLength() == 0, "sin diferencias: " + igual.Cuerpo);
+
+// Sección 1: un cambio. Sección 2: vacía. Sección 3: un cambio y un texto (se avisa, no pasa a 0). A02: falta la hoja.
+var (codigo, r) = await Comparar(Planilla(h => { h.Cells["B1"].Value = 10; h.Cells["B2:C2"].Value = null; h.Cells["B3"].Value = 2.5; h.Cells["C3"].Value = "9"; }, conA02: false));
+Check(codigo == 200, "compara: " + r);
+var difieren = r.GetProperty("secciones").EnumerateArray().ToDictionary(s => s.GetProperty("idSeccion").GetInt64());
+Dictionary<string, int> Valores(int i) => difieren[secciones[i].Id].GetProperty("valores").Deserialize<Dictionary<string, int>>()!;
+bool Vacia(int i) => difieren[secciones[i].Id].GetProperty("vacia").GetBoolean();
+Check(difieren.Count == 3 && Valores(0) is { Count: 1 } v0 && v0["B1"] == 10 && !Vacia(0), "sección con cambio: " + r);
+Check(Valores(1) is { Count: 2 } v1 && v1["B2"] == 0 && Vacia(1), "sección vacía");
+Check(Valores(2) is { Count: 1 } v2 && v2["C3"] == 9 && !Vacia(2), "valor ilegible no se carga");
+Check(r.GetProperty("avisos").GetArrayLength() == 2, "avisos: " + r);
+
+// Lo que se compara se puede guardar, y enviar la corrección queda con esos cambios.
+var guardada = Leer(await api.GuardarSeccion(id, secciones[0].Id, Valores(0), default));
+Check(guardada.Item1 == 200 && guardada.Item2.GetProperty("cambios").GetProperty("B1").Deserialize<int[]>()!.SequenceEqual([1, 10]), "guarda: " + guardada.Item2);
+
+// El mes y el establecimiento del archivo no se comprueban, aunque no existan.
+foreach (var f in new[] { Planilla(deis: "105308"), Planilla(mes: "03"), Planilla(deis: "999999", mes: "00") })
+    Check((await Comparar(f)).Codigo == 200, "acepta otro mes o establecimiento");
+
+// Otra versión (existente o no) u otro archivo: se rechaza.
+db.Add(new VersionRem { Nombre = "Versión anterior", Fecha = new DateOnly(2025, 1, 1), SerieRem = version.SerieRem });
+await db.SaveChangesAsync();
+foreach (var (f, que) in new[] { (Planilla(nombreVersion: "Versión anterior"), "versión anterior"), (Planilla(nombreVersion: "otra"), "versión"), (Planilla(archivo: "rem.xlsx"), "extensión"),
+    ((IFormFile)new FormFile(new MemoryStream([1, 2, 3]), 0, 3, "archivo", "rem.xlsm"), "no es zip") })
+{
+    var x = await Comparar(f);
+    Check(x.Codigo == 400, $"rechaza {que}: {x.Cuerpo}");
+    Console.WriteLine($"  {que}: {x.Cuerpo.GetProperty("error")}");
+}
+Check(Leer(await api.Enviar(id, new("m"), default)).Item1 == 200 && (await Comparar(Planilla())).Codigo == 409, "enviada no se compara");
+
+Console.WriteLine("Corrección desde .xlsm OK");

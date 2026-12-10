@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, FilePen, Loader2, Plus, Search, Send, Trash2, X } from "lucide-react";
+import { ArrowLeft, Check, FilePen, Loader2, Plus, Search, Send, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ESTADOS, MESES, fechaHora, periodoAnterior, plural } from "@/lib/entrega";
-import { filtrarSecciones, totalCambios, type Correccion, type OpcionEstablecimiento, type ResumenCorreccion, type SeccionCorreccion } from "@/lib/correccion";
+import { filtrarSecciones, totalCambios, type ComparacionPlanilla, type Correccion, type OpcionEstablecimiento, type ResumenCorreccion, type SeccionCorreccion } from "@/lib/correccion";
 import Breadcrumbs from "../../components/Breadcrumbs";
 import { Historial, suave, tarjeta } from "../../components/EntregaPlanillas";
 import TablaCorreccion from "../../components/TablaCorreccion";
@@ -12,6 +12,8 @@ import InternoGate, { inputStyle, internoFetch } from "../../Interno/InternoGate
 
 const mensaje = (e: unknown) => e instanceof Error ? e.message : "No se pudo completar la operación.";
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+/** Ref de un <dialog> que se monta abierto. */
+const abrirModal = (d: HTMLDialogElement | null) => { if (d && !d.open) d.showModal(); };
 const selectClass = "rounded-md border px-3 py-2 font-normal";
 
 export default function CorreccionesPage() {
@@ -128,15 +130,24 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
   const [ocupado, setOcupado] = useState(false);
   // Los guardados van en orden; enviar espera a que terminen.
   const cola = useRef<Promise<unknown>>(Promise.resolve());
+  const archivoInput = useRef<HTMLInputElement>(null);
 
   const editable = c.estado === "preparacion" || c.estado === "devuelta";
   const base = `correccion/mias/${c.id}`;
-  const reemplazar = (s: SeccionCorreccion) => setC(prev => ({ ...prev, secciones: prev.secciones.map(x => x.idSeccion === s.idSeccion ? s : x) }));
+  const orden = c.disponibles.map(d => d.id);
+  /** Agrega la sección o reemplaza la que está, en el orden de la planilla. */
+  const poner = (s: SeccionCorreccion) => setC(prev => ({
+    ...prev, secciones: [...prev.secciones.filter(x => x.idSeccion !== s.idSeccion), s].sort((a, b) => orden.indexOf(a.idSeccion) - orden.indexOf(b.idSeccion)),
+  }));
+  // Sube al cargar una sección desde archivo: rearma su tabla, que no se repinta sola.
+  const [cargas, setCargas] = useState<Record<number, number>>({});
+  const [comparacion, setComparacion] = useState<ComparacionPlanilla & { archivo: string } | null>(null);
+  const [avance, setAvance] = useState("");
 
   const guardar = (idSeccion: number, valores: Record<string, number>) => {
     setGuardando(n => n + 1);
     const p = cola.current.then(() => internoFetch<SeccionCorreccion>(`${base}/secciones/${idSeccion}`, json("PUT", valores)))
-      .then(s => { reemplazar(s); onError(""); return true; })
+      .then(s => { poner(s); onError(""); return true; })
       .catch(e => { onError(`No se guardó el último cambio. ${mensaje(e)}`); return false; })
       .finally(() => setGuardando(n => n - 1));
     cola.current = p;
@@ -158,12 +169,39 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
   const agregar = async (id: number) => {
     setOcupado(true); onError("");
     try {
-      const s = await internoFetch<SeccionCorreccion>(`${base}/secciones/${id}`, json("PUT", {}));
-      const orden = c.disponibles.map(d => d.id);
-      setC(prev => ({ ...prev, secciones: [...prev.secciones, s].sort((a, b) => orden.indexOf(a.idSeccion) - orden.indexOf(b.idSeccion)) }));
+      poner(await internoFetch<SeccionCorreccion>(`${base}/secciones/${id}`, json("PUT", {})));
       setTimeout(() => document.getElementById(`seccion-${id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
     } catch (e) { onError(mensaje(e)); }
     setOcupado(false);
+  };
+
+  const comparar = async (archivo: File) => {
+    setOcupado(true); onError(""); setAvance(`Comparando ${archivo.name}…`);
+    const form = new FormData();
+    form.append("archivo", archivo);
+    try { setComparacion({ ...await internoFetch<ComparacionPlanilla>(`${base}/planilla`, { method: "POST", body: form }), archivo: archivo.name }); }
+    catch (e) { onError(mensaje(e)); window.scrollTo({ top: 0, behavior: "smooth" }); }
+    setAvance(""); setOcupado(false);
+  };
+
+  /** Guarda las secciones elegidas una a una; si una falla, las anteriores quedan cargadas. */
+  const cargar = async (elegidas: ComparacionPlanilla["secciones"]) => {
+    setOcupado(true); onError("");
+    await cola.current;
+    let hechas = 0;
+    try {
+      for (const { idSeccion, valores } of elegidas) {
+        setAvance(`Cargando ${hechas + 1} de ${elegidas.length}…`);
+        poner(await internoFetch<SeccionCorreccion>(`${base}/secciones/${idSeccion}`, json("PUT", valores)));
+        setCargas(prev => ({ ...prev, [idSeccion]: (prev[idSeccion] ?? 0) + 1 }));
+        hechas++;
+      }
+      setTimeout(() => document.getElementById(`seccion-${elegidas[0].idSeccion}`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+    } catch (e) {
+      onError(`Se cargaron ${hechas} de ${plural(elegidas.length, "sección", "secciones")}. ${mensaje(e)}`);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    setComparacion(null); setAvance(""); setOcupado(false);
   };
 
   const quitar = async (s: SeccionCorreccion) => {
@@ -213,6 +251,11 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
 
     {editable && <section className="flex flex-col gap-3 rounded-xl border p-5 text-sm" style={tarjeta}>
       <BuscadorSecciones disponibles={c.disponibles} agregadas={agregadas} ocupado={ocupado} onAgregar={id => void agregar(id)} />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="outline" disabled={ocupado} onClick={() => archivoInput.current?.click()}>{avance ? <Loader2 className="animate-spin" aria-hidden /> : <Upload aria-hidden />}Cargar secciones desde .xlsm</Button>
+        <input ref={archivoInput} type="file" accept=".xlsm" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void comparar(f); }} />
+        <span style={suave} aria-live="polite">{avance || "Suba la planilla corregida y elija qué secciones cargar de las que cambiaron."}</span>
+      </div>
       <p style={suave}>Cada sección se carga con la información actual. Escriba en las celdas con borde (si sale sin escribir, conserva su valor; Esc deshace) o pegue un rango copiado de Excel desde su primera celda. Los totales se recalculan y el cambio se guarda al salir de la celda.</p>
     </section>}
 
@@ -224,7 +267,7 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
           <h3 className="font-bold">{s.hoja} · {s.nombre} <span className="text-sm font-normal" style={suave}>· {n ? plural(n, "celda corregida", "celdas corregidas") : "sin cambios"}</span></h3>
           {editable && <Button size="sm" variant="outline" disabled={ocupado} onClick={() => void quitar(s)}><X aria-hidden />Quitar sección</Button>}
         </div>
-        <TablaCorreccion seccion={s} editable={editable} onGuardar={v => guardar(s.idSeccion, v)} />
+        <TablaCorreccion key={cargas[s.idSeccion] ?? 0} seccion={s} editable={editable} onGuardar={v => guardar(s.idSeccion, v)} />
       </section>;
     })}
 
@@ -242,7 +285,54 @@ function Editor({ inicial, onVolver, onError }: { inicial: Correccion; onVolver:
     </section>}
 
     {c.eventos.length > 0 && <div className="rounded-xl border p-5 text-sm" style={tarjeta}><Historial eventos={c.eventos} /></div>}
+
+    {comparacion && <DialogoPlanilla comparacion={comparacion} correccion={c} ocupado={ocupado} avance={avance} onCargar={s => void cargar(s)} onCerrar={() => setComparacion(null)} />}
   </>;
+}
+
+/** Secciones del archivo que difieren de la información actual, para elegir cuáles cargar. Las vacías parten sin marcar. */
+function DialogoPlanilla({ comparacion, correccion: c, ocupado, avance, onCargar, onCerrar }: {
+  comparacion: ComparacionPlanilla & { archivo: string }; correccion: Correccion; ocupado: boolean; avance: string;
+  onCargar: (secciones: ComparacionPlanilla["secciones"]) => void; onCerrar: () => void;
+}) {
+  const [marcadas, setMarcadas] = useState(() => new Set(comparacion.secciones.filter(s => !s.vacia).map(s => s.idSeccion)));
+  const filas = c.disponibles.flatMap(d => {
+    const s = comparacion.secciones.find(x => x.idSeccion === d.id);
+    return s ? [{ ...d, ...s, previos: Object.keys(c.secciones.find(x => x.idSeccion === d.id)?.cambios ?? {}).length }] : [];
+  });
+  const elegidas = filas.filter(f => marcadas.has(f.id));
+  const marcar = (id: number, si: boolean) => setMarcadas(prev => { const n = new Set(prev); if (si) n.add(id); else n.delete(id); return n; });
+
+  return <dialog ref={abrirModal} onCancel={e => { if (ocupado) e.preventDefault(); }} onClose={onCerrar} aria-labelledby="titulo-planilla"
+    className="m-auto w-full max-w-2xl rounded-xl border p-6 text-sm backdrop:bg-black/40" style={{ ...tarjeta, color: "var(--text)" }}>
+    <h2 id="titulo-planilla" className="text-lg font-bold">Cargar secciones</h2>
+    <p className="mt-1 break-words" style={suave}>{comparacion.archivo}</p>
+    {filas.length === 0 ? <p className="mt-3">El archivo no tiene diferencias con la información actual.</p> : <>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <p>{plural(filas.length, "sección difiere", "secciones difieren")} de la información actual.</p>
+        <label className="flex items-center gap-2"><input type="checkbox" disabled={ocupado} checked={elegidas.length === filas.length} onChange={e => setMarcadas(new Set(e.target.checked ? filas.map(f => f.id) : []))} />Todas</label>
+      </div>
+      <ul className="mt-2 max-h-80 divide-y overflow-y-auto rounded-md border" style={{ borderColor: "var(--border)" }}>{filas.map(f => <li key={f.id}>
+        <label className="flex items-start gap-3 px-3 py-2">
+          <input type="checkbox" className="mt-1" disabled={ocupado} checked={marcadas.has(f.id)} onChange={e => marcar(f.id, e.target.checked)} />
+          <span className="min-w-0 flex-1">{f.hoja} · {f.nombre}
+            {f.vacia && <span className="block" style={{ color: "var(--warning-text)" }}>Sin datos en el archivo: cargarla deja la sección en 0.</span>}
+            {f.previos > 0 && <span className="block" style={{ color: "var(--warning-text)" }}>Reemplaza {plural(f.previos, "celda ya corregida", "celdas ya corregidas")}.</span>}
+          </span>
+          <span className="shrink-0" style={suave}>{plural(Object.keys(f.valores).length, "celda distinta", "celdas distintas")}</span>
+        </label>
+      </li>)}</ul>
+    </>}
+    {comparacion.avisos.length > 0 && <details open className="mt-3 rounded-lg p-3" style={{ background: "var(--warning-bg)", color: "var(--warning-text)" }}>
+      <summary className="cursor-pointer font-semibold">{plural(comparacion.avisos.length, "dato que no se puede leer", "datos que no se pueden leer")}</summary>
+      <ul className="mt-1 max-h-40 list-inside list-disc overflow-y-auto">{comparacion.avisos.map(a => <li key={a} className="break-words">{a}</li>)}</ul>
+    </details>}
+    <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+      <span className="mr-auto" style={suave} aria-live="polite">{avance}</span>
+      <Button size="lg" variant="outline" disabled={ocupado} onClick={onCerrar}>{filas.length ? "Cancelar" : "Cerrar"}</Button>
+      {filas.length > 0 && <Button size="lg" disabled={ocupado || elegidas.length === 0} onClick={() => onCargar(elegidas)}>{ocupado ? <Loader2 className="animate-spin" aria-hidden /> : <Upload aria-hidden />}Cargar {plural(elegidas.length, "sección", "secciones")}</Button>}
+    </div>
+  </dialog>;
 }
 
 /** Búsqueda por hoja y nombre (sin tildes, todas las palabras), filtro por hoja y lista agrupada. Enter agrega la primera. */
