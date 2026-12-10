@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -120,3 +121,25 @@ foreach (var (f, que) in new[] { (Planilla(nombreVersion: "Versión anterior"), 
 Check(Leer(await api.Enviar(id, new("m"), default)).Item1 == 200 && (await Comparar(Planilla())).Codigo == 409, "enviada no se compara");
 
 Console.WriteLine("Corrección desde .xlsm OK");
+
+// ZIP de una entrega: nombres repetidos o con rutas no se pisan ni salen de su carpeta; las purgadas no van.
+await db.Database.ExecuteSqlAsync($"""
+    INSERT INTO "REMTool".entrega_rem (id, id_sector, mes, "año") VALUES (900, {est.id_sector}, 5, 2026), (901, {est.id_sector}, 6, 2026);
+    INSERT INTO "REMTool".planilla_rem (id, id_entrega, id_establecimiento, id_base, serie, version, nombre_archivo, sha256, analisis, archivo, subido_por) VALUES
+      (900, 900, {est.Id}, NULL, 'A', 'v', 'rem.xlsm', 'x', jsonb_build_object(), '\x01'::bytea, 'u'),
+      (901, 900, {est.Id}, 900, 'A', 'v', 'REM.xlsm', 'x', jsonb_build_object(), '\x02'::bytea, 'u'),
+      (902, 900, {otro.Id}, NULL, 'A', 'v', {@"..\..\rem.xlsm"}, 'x', jsonb_build_object(), '\x03'::bytea, 'u'),
+      (903, 900, {otro.Id}, NULL, 'P', 'v', 'purgada.xlsm', 'x', jsonb_build_object(), NULL, 'u')
+    """);
+var entregas = new EntregaController(db, new RemAnalyzerService(db, NullLogger<RemAnalyzerService>.Instance));
+var descarga = (FileStreamResult)await entregas.Archivos(900, default);
+var temporal = ((FileStream)descarga.FileStream).Name;
+using (var zip = new ZipArchive(descarga.FileStream))
+{
+    var contenido = zip.Entries.ToDictionary(x => x.FullName, x => { using var s = x.Open(); return s.ReadByte(); });
+    Check(contenido.Count == 3 && contenido["105307 CESFAM/rem.xlsm"] == 1 && contenido["105307 CESFAM/REM (2).xlsm"] == 2 && contenido["105308 Otro/_.._rem.xlsm"] == 3,
+        "zip: " + string.Join(", ", contenido));
+}
+Check(!File.Exists(temporal), "el temporal se borra");
+Check(await entregas.Archivos(901, default) is NotFoundObjectResult, "entrega sin archivos");
+Console.WriteLine("ZIP de entrega OK");

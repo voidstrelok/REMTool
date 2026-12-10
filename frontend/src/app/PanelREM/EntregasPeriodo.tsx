@@ -129,17 +129,30 @@ function Revision({ entrega: e, borrador, onBorrador, onResolver, onError }: {
     setOcupado(false);
   };
 
-  const descargar = async (id: number, nombre: string) => {
+  const descargar = async (path: string, nombre: string) => {
     onError("");
-    try { await internoDescargar(`entrega/planillas/${id}/archivo`, nombre); } catch (err) { onError(mensaje(err)); }
+    try { await internoDescargar(path, nombre); } catch (err) { onError(mensaje(err)); }
   };
+  const [bajando, setBajando] = useState(false);
+  const descargarTodos = async () => {
+    setBajando(true);
+    await descargar(`entrega/${e.id}/archivos`, `REM-${e.sector}-${e.año}-${String(e.mes).padStart(2, "0")}.zip`);
+    setBajando(false);
+  };
+  const disponibles = e.planillas.filter(p => p.tieneArchivo).length;
 
   return <div className="mt-3 flex flex-col gap-3">
+    {e.planillas.length > 0 && <div className="flex flex-wrap items-center justify-end gap-3">
+      {disponibles < e.planillas.length && <span style={suave}>{disponibles} de {e.planillas.length} originales disponibles; se eliminan 90 días después de aceptada la entrega.</span>}
+      <Button size="sm" variant="outline" disabled={bajando || disponibles === 0} title="Descargar en un ZIP los archivos tal como los subió el sector" onClick={() => void descargarTodos()}>
+        {bajando ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}{bajando ? "Preparando…" : `Descargar todos (${disponibles})`}
+      </Button>
+    </div>}
     {agrupar(e).map(g => <section key={g.id} className="rounded-lg border p-4" style={tarjeta}>
       <h3 className="font-bold">{g.nombre} <span className="font-normal" style={suave}>{g.codDeis}</span></h3>
       <ul className="mt-1 divide-y" style={{ borderColor: "var(--border)" }}>{g.series.map(f => <li key={f.serie} className="py-2">
         <FilaPlanillas fila={f} nombre={g.nombre} faltante={f.esperada ? e.justificacionFaltantes[claveFaltante(f.esperada)] ?? "" : ""} revision={p => <div className="flex flex-wrap items-start gap-2">
-          <Button size="sm" variant="outline" disabled={!p.tieneArchivo} title={p.tieneArchivo ? "Descargar el archivo tal como lo subió el sector" : "El original se elimina 90 días después de aceptada la entrega"} onClick={() => void descargar(p.id, p.nombreArchivo)}><Download aria-hidden />Original</Button>
+          <Button size="sm" variant="outline" disabled={!p.tieneArchivo} title={p.tieneArchivo ? "Descargar el archivo tal como lo subió el sector" : "El original se elimina 90 días después de aceptada la entrega"} onClick={() => void descargar(`entrega/planillas/${p.id}/archivo`, p.nombreArchivo)}><Download aria-hidden />Original</Button>
           {observando && <textarea rows={1} maxLength={2000} value={borrador.obs[p.id] ?? ""} aria-label={`Observación para ${p.nombreArchivo}`} placeholder="Observación: qué debe corregir el sector en esta planilla"
             onChange={ev => onBorrador({ ...borrador, obs: { ...borrador.obs, [p.id]: ev.target.value } })} className="min-w-56 flex-1 rounded-md border px-3 py-1.5" style={inputStyle} />}
         </div>} />

@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -29,6 +30,7 @@ public sealed class EntregaController(RemToolDataContext db, IRemAnalyzer analyz
         string Analisis, string Justificaciones, string? Observacion, bool RequiereCambio, bool TieneArchivo, string SubidoPor, DateTime SubidoEn);
     public sealed record EventoRow(string Usuario, string Accion, string? Comentario, DateTime Fecha);
     public sealed record ResumenRow(long IdSector, string Sector, int? Id, string Estado, DateTime? EnviadaEn, DateTime? AceptadaEn, int Esperadas, int Recibidas);
+    public sealed record ArchivoZipRow(int Id, string Carpeta, string Nombre);
     public sealed record BaseRow(long IdEstablecimiento, string Serie, string Version);
 
     public sealed record EnviarRequest(int Mes, int Año, Dictionary<string, string>? Faltantes, string? Comentario);
@@ -296,6 +298,42 @@ public sealed class EntregaController(RemToolDataContext db, IRemAnalyzer analyz
         return File(bytes, "application/vnd.ms-excel.sheet.macroEnabled.12", nombre);
     }
 
+    /// <summary>ZIP con los originales que quedan de la entrega (bases y complementarias), una carpeta por establecimiento.</summary>
+    [HttpGet("{id:int}/archivos"), Authorize]
+    public async Task<IActionResult> Archivos(int id, CancellationToken ct)
+    {
+        var filas = await db.Database.SqlQuery<ArchivoZipRow>($"""
+            SELECT p.id AS "Id", concat_ws(' ', e.cod_deis, e.nombre) AS "Carpeta", p.nombre_archivo AS "Nombre"
+            FROM "REMTool".planilla_rem p JOIN "REMTool".establecimiento e ON e.id = p.id_establecimiento
+            WHERE p.id_entrega = {id} AND p.archivo IS NOT NULL ORDER BY e.nombre, p.serie, p.id
+            """).ToListAsync(ct);
+        if (filas.Count == 0) return NotFound(new { error = "Esta entrega no tiene archivos originales disponibles (se eliminan 90 días después de aceptada)." });
+
+        // En disco y de a una planilla: una entrega puede sumar cientos de MB. El temporal se borra al cerrar la respuesta.
+        var zip = new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920,
+            FileOptions.DeleteOnClose | FileOptions.Asynchronous);
+        try
+        {
+            using (var archivo = new ZipArchive(zip, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                var usados = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var f in filas)
+                {
+                    var bytes = await db.Database.SqlQuery<byte[]>($"""
+                        SELECT archivo AS "Value" FROM "REMTool".planilla_rem WHERE id = {f.Id} AND archivo IS NOT NULL
+                        """).FirstOrDefaultAsync(ct);
+                    if (bytes is null) continue; // El sector la borró entremedio.
+                    // Un .xlsm ya viene comprimido.
+                    await using var entrada = archivo.CreateEntry(RutaZip(f.Carpeta, f.Nombre, usados), CompressionLevel.NoCompression).Open();
+                    await entrada.WriteAsync(bytes, ct);
+                }
+            }
+            zip.Position = 0;
+            return File(zip, "application/zip", $"entrega-{id}.zip");
+        }
+        catch { await zip.DisposeAsync(); throw; }
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     /// <summary>Contenido del .xlsm subido, o el motivo por el que no sirve.</summary>
@@ -310,6 +348,18 @@ public sealed class EntregaController(RemToolDataContext db, IRemAnalyzer analyz
         // Un .xlsm es un zip ("PK"); con contraseña o renombrado desde .xls no lo es y EPPlus responde en inglés.
         return bytes is [(byte)'P', (byte)'K', ..] ? (bytes, null)
             : (null, "El archivo no es una planilla .xlsm válida. Si tiene contraseña, quítela en Excel, guárdelo y súbalo otra vez.");
+    }
+
+    /// <summary>Ruta única dentro del ZIP. Los nombres los pone quien sube: sin separadores ni caracteres que Windows no acepta.</summary>
+    static string RutaZip(string carpeta, string nombre, HashSet<string> usados)
+    {
+        static string Seguro(string s) => string.Concat(s.Select(c => char.IsControl(c) || "\\/:*?\"<>|".Contains(c) ? '_' : c)).Trim(' ', '.');
+        carpeta = Seguro(carpeta);
+        nombre = Seguro(nombre);
+        var ruta = $"{carpeta}/{nombre}";
+        for (var n = 2; !usados.Add(ruta); n++)
+            ruta = $"{carpeta}/{Path.GetFileNameWithoutExtension(nombre)} ({n}){Path.GetExtension(nombre)}";
+        return ruta;
     }
 
     Task<long> SectorAsync(CancellationToken ct) => db.Database.SqlQuery<long>($"""
