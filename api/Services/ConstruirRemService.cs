@@ -447,6 +447,9 @@ public sealed class ConstruirRemService
 
     internal static void CompletarEncabezado(ExcelWorksheet hoja, Establecimiento establecimiento, string codDeis, int mes)
     {
+        hoja.Cells["B2"].Value = "MONTE PATRIA";
+        for (var index = 0; index < 5; index++)
+            hoja.Cells[2, 3 + index].Value = "04303"[index] - '0';
         hoja.Cells["B3"].Value = establecimiento.Nombre;
         for (var index = 0; index < 6; index++)
             hoja.Cells[3, 3 + index].Value = codDeis[index] - '0';
@@ -459,6 +462,7 @@ public sealed class ConstruirRemService
         hoja.Cells["D6"].Value = mes % 10;
         if (!string.IsNullOrWhiteSpace(establecimiento.Director))
             hoja.Cells["B11"].Value = establecimiento.Director;
+        hoja.Cells["B12"].Value = "RICARDO CONTRERAS CORTES";
     }
 
     private static bool EsValorConDatos(string value) =>

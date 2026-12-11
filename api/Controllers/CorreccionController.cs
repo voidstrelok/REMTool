@@ -151,7 +151,7 @@ public sealed class CorreccionController(RemToolDataContext db, IRemAnalyzer ana
         var actuales = new Dictionary<(long, string), int>();
         foreach (var p in await db.Prestacion.AsNoTracking().Include(p => p.Coordenadas).Where(p => p.id_version == c.IdVersion && p.IdSeccion != null).ToListAsync(ct))
         {
-            var coordenadas = p.Coordenadas.Count > 0 ? p.Coordenadas.OrderBy(x => x.Orden).Select(x => x.CeldaBase).ToList() : p.Coordenada;
+            var coordenadas = Coordenadas(p);
             for (var i = 0; i < coordenadas.Count; i++)
                 actuales[(p.IdSeccion!.Value, coordenadas[i].ToUpperInvariant())] = datos.GetValueOrDefault(p.Id)?.Valores.ElementAtOrDefault(i) ?? 0;
         }
@@ -323,7 +323,8 @@ public sealed class CorreccionController(RemToolDataContext db, IRemAnalyzer ana
             if (hoja is null) return BadRequest(new { error = $"El archivo original no tiene la hoja {nombre ?? seccion} de la corrección." });
             foreach (var (celda, valor) in celdas) hoja.Cells[celda].Value = valor[1];
         }
-        package.Workbook.Calculate();
+        Completar(package, c, await db.Establecimiento.AsNoTracking().FirstAsync(e => e.Id == c.IdEstablecimiento, ct),
+            await db.Prestacion.AsNoTracking().Include(p => p.HojaRem).Include(p => p.Coordenadas).Where(p => p.id_version == c.IdVersion).ToListAsync(ct));
         return File(package.GetAsByteArray(), "application/vnd.ms-excel.sheet.macroEnabled.12", $"{Path.GetFileNameWithoutExtension(original.Nombre)}-corregido.xlsm");
     }
 
@@ -350,14 +351,11 @@ public sealed class CorreccionController(RemToolDataContext db, IRemAnalyzer ana
         var establecimiento = await db.Establecimiento.AsNoTracking().FirstAsync(e => e.Id == c.IdEstablecimiento, ct);
 
         using var package = new ExcelPackage(new MemoryStream(plantilla));
-        if (package.Workbook.Worksheets["NOMBRE"] is { } nombre && c.CodDeis.Length == 6)
-            ConstruirRemService.CompletarEncabezado(nombre, establecimiento, c.CodDeis, c.Mes);
-
         // Mismas coordenadas que ConstruirTabla; fórmulas y celdas bloqueadas de la plantilla no se tocan.
         foreach (var p in prestaciones)
         {
             if (!datos.TryGetValue(p.Id, out var registro) || package.Workbook.Worksheets[p.HojaRem.Nombre] is not { } hoja) continue;
-            var coordenadas = p.Coordenadas.Count > 0 ? p.Coordenadas.OrderBy(x => x.Orden).Select(x => x.CeldaBase).ToList() : p.Coordenada;
+            var coordenadas = Coordenadas(p);
             for (var i = 0; i < coordenadas.Count && i < registro.Valores.Count; i++)
             {
                 var celda = hoja.Cells[coordenadas[i]];
@@ -370,12 +368,33 @@ public sealed class CorreccionController(RemToolDataContext db, IRemAnalyzer ana
             if (hoja is null) return BadRequest(new { error = $"La plantilla base no tiene la hoja {nombreHoja ?? seccion} de la corrección." });
             foreach (var (celda, valor) in celdas) hoja.Cells[celda].Value = valor[1];
         }
-        package.Workbook.Calculate();
+        Completar(package, c, establecimiento, prestaciones);
         return File(package.GetAsByteArray(), "application/vnd.ms-excel.sheet.macroEnabled.12",
             $"{c.CodDeis}{c.Serie}{c.Mes:D2}-{(soloSecciones ? "secciones-corregidas" : "corregido")}.xlsm");
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    static List<string> Coordenadas(Prestacion p) =>
+        p.Coordenadas.Count > 0 ? p.Coordenadas.OrderBy(x => x.Orden).Select(x => x.CeldaBase).ToList() : p.Coordenada;
+
+    /// <summary>
+    /// Deja la planilla lista para enviar: hoja NOMBRE, ceros en las celdas vacías de cada fila con datos (la hoja Control
+    /// marca error si quedan en blanco) y fórmulas recalculadas. Cada prestación es una fila; las filas sin datos quedan igual.
+    /// </summary>
+    static void Completar(ExcelPackage package, CorreccionRow c, Establecimiento establecimiento, List<Prestacion> prestaciones)
+    {
+        if (package.Workbook.Worksheets["NOMBRE"] is { } nombre && c.CodDeis.Length == 6)
+            ConstruirRemService.CompletarEncabezado(nombre, establecimiento, c.CodDeis, c.Mes);
+        foreach (var p in prestaciones)
+        {
+            if (package.Workbook.Worksheets[p.HojaRem.Nombre] is not { } hoja) continue;
+            var celdas = Coordenadas(p).Select(x => hoja.Cells[x]).Where(x => string.IsNullOrWhiteSpace(x.Formula) && !x.Style.Locked).ToList();
+            if (celdas.All(x => x.Value?.ToString()?.Trim() is null or "" or "0")) continue;
+            foreach (var celda in celdas.Where(x => string.IsNullOrWhiteSpace(x.Value?.ToString()))) celda.Value = 0;
+        }
+        package.Workbook.Calculate();
+    }
 
     Task<long> SectorAsync(CancellationToken ct) => db.Database.SqlQuery<long>($"""
         SELECT id_sector AS "Value" FROM "REMTool".usuario_interno WHERE usuario = {Usuario} AND id_sector IS NOT NULL

@@ -18,6 +18,21 @@ using RemTool.Shared;
 
 static void Check(bool ok, string what) { if (!ok) throw new Exception("FALLA: " + what); }
 
+// Equivalencia de secciones entre versiones (no usa la BDD). Nombres reales de A09, A04, A32 y A26.
+{
+    static List<SeccionRem> Hoja(int desde, params string[] nombres) => nombres.Select((n, i) => new SeccionRem { Id = desde + i, Nombre = n, Codigo = $"{desde + i}" }).ToList();
+    var v26 = Hoja(100, "SECCIÓN G: ESTRATEGIAS DE SALUD BUCAL Y PROGRAMA GES (Actividades incluidas en Sección B)", "SECCIÓN G.1: PROGRAMA SEMBRANDO SONRISAS",
+        "SECCION N: EXÁMENES BACTERIOLOGICOS PROCESADOS", "SECCION O: ATENCIONES (MADIS) EN APS", "SECCIÓN E: TALLERES PROGRAMA ELIGE VIDA SANA");
+    var v27 = Hoja(200, "SECCIÓN G: ESTRATEGIAS DE SALUD BUCAL Y PROGRAMA GES", "SECCIÓN G.1: PROGRAMA SEMBRANDO SONRISAS",
+        "SECCION N: ATENCIONES (MADIS) EN APS", "SECCIÓN E: TALLERES PROGRAMA  MÁS SALUD EN COMUNIDAD");
+    long? A26(int i) => ConsultaREMController.Equivalente(v27[i], v27, v26)?.Id;
+    Check(A26(0) == 100 && A26(1) == 101, "equivalente: G y G.1");
+    Check(A26(2) == 103, "equivalente: la letra se corrió, manda el título");
+    Check(A26(3) == 104, "equivalente: título redactado de nuevo, misma letra");
+    Check(ConsultaREMController.Equivalente(v26[2], v26, v27) is null, "equivalente: sección eliminada");
+    Console.WriteLine("Equivalencia de secciones OK");
+}
+
 var conexion = args.ElementAtOrDefault(0) ?? throw new ArgumentException("Falta la cadena de conexión.");
 if (new NpgsqlConnectionStringBuilder(conexion).Database?.EndsWith("_check") != true) throw new ArgumentException("Sólo corre sobre una base desechable cuyo nombre termine en _check.");
 ExcelPackage.License.SetNonCommercialOrganization("DESAM Monte Patria");
@@ -136,6 +151,43 @@ var reporteFilas = (await Reporte(ayer)).EnumerateArray().Select(f => string.Joi
 Check(reporteFilas.SequenceEqual([$"2|105307A02corr|{Version}|A01|B1,C1,C3|m", $"2|105307A02corr|{Version}|A02|B1|m"]), "reporte: " + string.Join(" / ", reporteFilas));
 Check((await Reporte(DateTime.UtcNow.AddDays(1))).GetArrayLength() == 0, "respeta la fecha");
 Console.WriteLine("Reporte de correcciones OK");
+
+// Descargas: NOMBRE completa y ceros sólo en las celdas vacías y editables de las filas con datos.
+byte[] Libro()
+{
+    using var x = new ExcelPackage();
+    x.Workbook.Worksheets.Add("NOMBRE");
+    var h = x.Workbook.Worksheets.Add("A01");
+    h.Cells["B1:C3"].Style.Locked = false;
+    h.Cells["C3"].Style.Locked = true;
+    x.Workbook.Worksheets.Add("A02").Cells["B1:C1"].Style.Locked = false;
+    return x.GetAsByteArray();
+}
+await db.Database.ExecuteSqlAsync($"""INSERT INTO "REMTool".plantilla_rem (id, nombre_archivo, archivo) VALUES ({version.Id}, 'base.xlsm', {Libro()})""");
+await db.Database.ExecuteSqlAsync($"""
+    INSERT INTO "REMTool".entrega_rem (id, id_sector, mes, "año") VALUES (800, {est.id_sector}, 2, 2026);
+    INSERT INTO "REMTool".planilla_rem (id, id_entrega, id_establecimiento, serie, version, nombre_archivo, sha256, analisis, archivo, subido_por)
+    VALUES (800, 800, {est.Id}, 'A', {Version}, 'rem.xlsm', 'x', jsonb_build_object(), {Libro()}, 'u')
+    """);
+// Sólo B1 de A01 y B3: C1 vacía pasa a 0, C3 está bloqueada, la fila 2 y A02 no tienen datos en el original.
+var unaCelda = JsonSerializer.Serialize(new Dictionary<string, Dictionary<string, int[]>> { [$"{secciones[0].Id}"] = new() { ["B1"] = [1, 10] }, [$"{secciones[2].Id}"] = new() { ["B3"] = [5, 9] } });
+await db.Database.ExecuteSqlAsync($"""UPDATE "REMTool".correccion_rem SET cambios = {unaCelda}::jsonb WHERE id = {id}""");
+await db.Database.ExecuteSqlAsync($"""UPDATE "REMTool".registro SET valor = ARRAY[3] WHERE valor = ARRAY[3, 4]""");
+foreach (var (respuesta, esperado, que) in new[]
+{
+    (await api.Archivo(id, default), "10|0||||9||||", "original"),
+    (await api.Plantilla(id, false, default), "10|2|3|0||9||7|8", "mes completo"),
+    (await api.Plantilla(id, true, default), "10|2||||9||||", "sólo secciones"),
+})
+{
+    using var x = new ExcelPackage(new MemoryStream(((FileContentResult)respuesta).FileContents));
+    string V(string hoja, string celda) => x.Workbook.Worksheets[hoja].Cells[celda].Value?.ToString() ?? "";
+    var v = string.Join("|", new[] { "B1", "C1", "B2", "C2", "", "B3", "C3" }.Select(c => c == "" ? "" : V("A01", c)).Concat([V("A02", "B1"), V("A02", "C1")]));
+    if (que != "mes completo") v += "|";
+    Check(v == esperado, $"{que}: {v}");
+    Check(V("NOMBRE", "B2") == "MONTE PATRIA" && string.Concat("CDEFG".Select(c => V("NOMBRE", $"{c}2"))) == "04303" && V("NOMBRE", "B12") == "RICARDO CONTRERAS CORTES", $"{que}: hoja NOMBRE");
+}
+Console.WriteLine("Descargas de corrección OK");
 
 // ZIP de una entrega: nombres repetidos o con rutas no se pisan ni salen de su carpeta; las purgadas no van.
 await db.Database.ExecuteSqlAsync($"""

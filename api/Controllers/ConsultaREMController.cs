@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using RemTool.Shared;
@@ -160,13 +163,13 @@ public sealed class ConsultaREMController : ControllerBase
 
         if (hojaId.HasValue)
             seccionesQuery = seccionesQuery.Where(s => s.VersionHoja!.IdHoja == hojaId.Value);
-        // Las secciones elegidas pueden ser de otra versión: se buscan sus
-        // equivalentes (misma hoja y código o nombre) en todas las versiones.
+        // Las secciones elegidas pueden ser de otra versión: se cargan sus hojas
+        // completas para elegir versión igual que al consultar la hoja.
         var elegidas = seccionIds is { Length: > 0 }
             ? await _db.SeccionRem
                 .AsNoTracking()
                 .Where(s => seccionIds.Contains(s.Id) && s.VersionHoja != null)
-                .Select(s => new { s.VersionHoja!.IdHoja, s.Codigo, s.Nombre })
+                .Select(s => new { s.Id, s.VersionHoja!.IdHoja })
                 .ToListAsync(cancellationToken)
             : null;
         if (elegidas is not null)
@@ -236,16 +239,8 @@ public sealed class ConsultaREMController : ControllerBase
 
         var registrosPorPrestacion = ConsolidarRegistros(registros);
 
-        if (elegidas is not null)
-        {
-            secciones = secciones
-                .Where(s => elegidas.Any(e => e.IdHoja == s.VersionHoja!.IdHoja
-                    && (e.Codigo == s.Codigo || (e.Nombre != "" && e.Nombre == s.Nombre))))
-                .ToList();
-        }
-
-        // Una hoja existe en cada VersionRem de la serie: se usa la versión
-        // con datos (o la más reciente) para no duplicar secciones.
+        // Una hoja existe en cada VersionRem de la serie: se usa la versión con datos
+        // (o la más reciente vigente en el año) para no duplicar secciones.
         secciones = secciones
             .GroupBy(s => s.VersionHoja!.IdHoja)
             .SelectMany(hoja =>
@@ -254,9 +249,21 @@ public sealed class ConsultaREMController : ControllerBase
                     .Where(s => s.Prestacions.Any(p => registrosPorPrestacion.ContainsKey(p.Id)))
                     .Select(s => s.VersionHoja!.IdVersion)
                     .ToHashSet();
-                if (versiones.Count == 0)
-                    versiones.Add(hoja.First().VersionHoja!.IdVersion); // ordenado por fecha desc
-                return hoja.Where(s => versiones.Contains(s.VersionHoja!.IdVersion));
+                if (versiones.Count == 0) // ordenado por fecha desc
+                    versiones.Add((hoja.FirstOrDefault(s => s.VersionHoja!.VersionRem.Fecha.Year <= anio)
+                        ?? hoja.First()).VersionHoja!.IdVersion);
+                var vigentes = hoja.Where(s => versiones.Contains(s.VersionHoja!.IdVersion)).ToList();
+                if (elegidas is null)
+                    return vigentes;
+
+                var origen = hoja.Where(s => elegidas.Any(e => e.Id == s.Id)).ToList();
+                var equivalentes = vigentes
+                    .GroupBy(s => s.VersionHoja!.IdVersion)
+                    .SelectMany(version => origen.Select(e => Equivalente(e,
+                        hoja.Where(s => s.VersionHoja!.IdVersion == e.VersionHoja!.IdVersion).ToList(),
+                        version.ToList())))
+                    .ToHashSet();
+                return vigentes.Where(equivalentes.Contains).ToList();
             })
             .ToList();
 
@@ -278,6 +285,52 @@ public sealed class ConsultaREMController : ControllerBase
             ReporteEncontrado = reportesSeleccionados.Count > 0,
             Tablas = tablas
         });
+    }
+
+    /// <summary>
+    /// Busca en otra versión de la misma hoja la sección que corresponde a la elegida. Entre versiones
+    /// cambian los rangos, las aclaraciones entre paréntesis y hasta las letras (en A04 la O de 2026 es
+    /// la N de 2027): manda el título, y la letra sólo decide si el título fue redactado de nuevo.
+    /// </summary>
+    public static SeccionRem? Equivalente(
+        SeccionRem elegida,
+        IReadOnlyCollection<SeccionRem> hermanas,
+        IReadOnlyCollection<SeccionRem> candidatas)
+    {
+        var exacta = candidatas.FirstOrDefault(s => s.Id == elegida.Id)
+            ?? candidatas.FirstOrDefault(s => elegida.Nombre != "" && s.Nombre == elegida.Nombre);
+        if (exacta is not null)
+            return exacta;
+
+        var (letra, titulo) = Identificar(elegida.Nombre);
+        if (titulo != "")
+        {
+            var mismoTitulo = candidatas.Where(s => Identificar(s.Nombre).Titulo == titulo).ToList();
+            var porTitulo = mismoTitulo.FirstOrDefault(s => Identificar(s.Nombre).Letra == letra)
+                ?? (mismoTitulo.Count == 1 ? mismoTitulo[0] : null);
+            if (porTitulo is not null)
+                return porTitulo;
+        }
+
+        if (letra == "")
+            return candidatas.FirstOrDefault(s => s.Codigo == elegida.Codigo);
+
+        // Si el título de la candidata existe en la versión de origen, es otra sección que cambió de letra.
+        var porLetra = candidatas.FirstOrDefault(s => Identificar(s.Nombre).Letra == letra);
+        return porLetra is not null
+            && hermanas.Any(s => Identificar(s.Nombre).Titulo == Identificar(porLetra.Nombre).Titulo)
+                ? null
+                : porLetra;
+    }
+
+    private static (string Letra, string Titulo) Identificar(string nombre)
+    {
+        var plano = string.Concat(nombre.Normalize(NormalizationForm.FormD)
+            .Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark))
+            .ToUpperInvariant();
+        var match = Regex.Match(plano, @"^\s*SECCION\s*:?\s*([A-Z]{1,2}(?:\s*\.?\s*\d+)*)\b");
+        var titulo = Regex.Replace(plano[match.Length..], @"\([^)]*\)?|[^A-Z0-9]", "");
+        return (Regex.Replace(match.Groups[1].Value, @"[\s.]", ""), titulo);
     }
 
     internal static Dictionary<int, RegistroConsultaDto> ConsolidarRegistros(

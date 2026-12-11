@@ -480,6 +480,9 @@ export default function ConsultarREMPage() {
       const response = await fetch(`${API}consultarREM?${params.toString()}`);
       if (!response.ok) throw new Error(await response.text());
       const data = await response.json() as ConsultaResponse;
+      if (data.tablas.length === 0) {
+        setError("La sección no existe en la versión REM del período consultado.");
+      }
       setResultado((actual) => actual && {
         ...actual,
         tablas: [
